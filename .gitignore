@@ -1,0 +1,28 @@
+# Dependencies & builds
+node_modules/
+dist/
+coverage/
+.vite/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Android local build artifacts
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+android/captures/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
