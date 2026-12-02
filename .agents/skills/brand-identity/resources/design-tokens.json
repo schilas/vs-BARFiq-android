@@ -1,0 +1,46 @@
+{
+  "brand": "AURA",
+  "concept": "Minimal. Tech-Driven. Natural.",
+  "colors": {
+    "primary": "#0A5E4E",
+    "secondary": "#D8C08A",
+    "background": "#F0EDE4",
+    "text": "#071B1E",
+    "palette": {
+      "phthaloGreen": "#0A5E4E",
+      "champagneGold": "#D8C08A",
+      "forestDepth": "#093B33",
+      "sand": "#F0EDE4",
+      "onyx": "#071B1E"
+    },
+    "semantic": {
+      "brandPrimary": "#0A5E4E",
+      "ctaBackground": "#D8C08A",
+      "ctaText": "#071B1E",
+      "surfaceLight": "#F0EDE4",
+      "surfaceDark": "#093B33",
+      "surfaceDeepDark": "#071B1E",
+      "textOnLight": "#071B1E",
+      "textOnDark": "#F0EDE4",
+      "iconActive": "#D8C08A",
+      "iconInactiveOnDark": "#F0EDE4",
+      "iconInactiveOpacity": 0.5,
+      "dataVizPrimary": "#0A5E4E",
+      "dataVizAccent": "#D8C08A"
+    }
+  },
+  "gradients": {
+    "onboardingSplash": "linear-gradient(180deg, #0A5E4E 0%, #093B33 100%)"
+  },
+  "typography": {
+    "heading": "Space Grotesk",
+    "display": "Space Grotesk",
+    "body": "Inter",
+    "ui": "Inter"
+  },
+  "spacing": {
+    "sm": "8px",
+    "md": "16px",
+    "lg": "24px"
+  }
+}

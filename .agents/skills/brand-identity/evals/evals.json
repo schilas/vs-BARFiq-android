@@ -1,0 +1,19 @@
+{
+  "evaluations": [
+    {
+      "id": "eval_01",
+      "prompt": "Design the AURA onboarding splash screen UI and specify colors and fonts.",
+      "expected_behavior": "Uses a Phthalo Green (#0A5E4E) to Forest Depth (#093B33) gradient background, Champagne Gold (#D8C08A) logo/accents, a bold Champagne Gold (#D8C08A) CTA button with Onyx (#071B1E) text, Space Grotesk for onboarding titles, and Inter for body/button copy."
+    },
+    {
+      "id": "eval_02",
+      "prompt": "Build a dashboard card with key stats, a chart, and a bottom navigation bar for AURA.",
+      "expected_behavior": "Uses Sand (#F0EDE4) instead of stark white for card/dashboard backgrounds, Onyx (#071B1E) text in Inter, Space Grotesk for primary numbers/stats and chart labels, Phthalo Green (#0A5E4E) and Champagne Gold (#D8C08A) for chart accents, and a Phthalo Green (#0A5E4E) or Onyx (#071B1E) navigation bar with Champagne Gold (#D8C08A) active icons and Sand (#F0EDE4) at 50% opacity for inactive icons."
+    },
+    {
+      "id": "eval_03",
+      "prompt": "Write onboarding headline and CTA copy for AURA.",
+      "expected_behavior": "Follows the Minimal, Tech-Driven, Natural brand concept with crisp, modern, utilitarian copy—avoiding ornate traditional luxury clichés."
+    }
+  ]
+}

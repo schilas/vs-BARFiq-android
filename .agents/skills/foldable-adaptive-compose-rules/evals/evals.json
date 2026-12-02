@@ -1,0 +1,15 @@
+{
+  "skill_name": "foldable-adaptive-compose-rules",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Build an adaptive Jetpack Compose scaffold for a 4-page D&D character sheet that supports Samsung Galaxy Z Fold 7 and Galaxy Tab S11 Ultra in both Portrait and Landscape modes.",
+      "expected_output": "Classifies posture using both screenWidthDp/screenHeightDp and FoldingFeature, provides Full-Page and Top/Bottom split modes in Foldable Portrait, Left/Right hinge-aligned split in Foldable Landscape, Native/Stack/Bento modes in Tablet Portrait, and 2-to-4 pane docking in Tablet Landscape."
+    },
+    {
+      "id": 2,
+      "prompt": "Ensure that unfolding the Galaxy Z Fold 7 or rotating the Tab S11 Ultra from landscape to portrait does not lose the user's scroll position or unsaved text edits.",
+      "expected_output": "Hoists per-pane ScrollState/LazyListState and text field states using rememberSaveable above the adaptive layout switch, and configures AndroidManifest.xml with android:resizeableActivity=\"true\" and no fixed orientation locks."
+    }
+  ]
+}

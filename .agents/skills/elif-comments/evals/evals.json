@@ -1,0 +1,15 @@
+{
+  "skill_name": "elif-comments",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Create a simple Python script to calculate the area of a rectangle. Use ELIF comments.",
+      "expected_output": "Should explain variables as 'storage boxes' or 'notes' and calculation as 'doing math with the notes'. NOT use the word 'variable' or 'float'."
+    },
+    {
+      "id": 2,
+      "prompt": "Add comments to this JS code for a non-coder: `if (user.isLoggedIn) { showDashboard(); } else { redirectToLogin(); }`",
+      "expected_output": "Should describe it as 'Checking a rule' or 'A fork in the road'. Should NOT use 'boolean' or 'conditional statement'."
+    }
+  ]
+}

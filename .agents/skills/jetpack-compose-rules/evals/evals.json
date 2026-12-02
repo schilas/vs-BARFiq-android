@@ -1,0 +1,20 @@
+{
+  "skill_name": "jetpack-compose-rules",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Create a Jetpack Compose component for a D&D skill list of 18 skills with proficiency toggles and modifier overrides.",
+      "expected_output": "Uses @Immutable on the skill row UI model, wraps the list in ImmutableList or an @Immutable state wrapper, accepts modifier: Modifier = Modifier as the first optional parameter, and provides stable keys in LazyColumn."
+    },
+    {
+      "id": 2,
+      "prompt": "Review this Composable that takes a ViewModel, collects a StateFlow with collectAsState(), and reuses the same modifier parameter on a parent Card and child Text.",
+      "expected_output": "Replaces ViewModel parameter with stateless data + callbacks, switches to collectAsStateWithLifecycle() at the route level, and applies the incoming modifier only to the root Card."
+    },
+    {
+      "id": 3,
+      "prompt": "Build a full-resolution character portrait viewer in Compose for an OLED screen.",
+      "expected_output": "Uses Color.Black (#000000) background, configures Coil with Size.ORIGINAL and Precision.EXACT, disables density scaling (inScaled = false), and uses zoomable subsampling or hardware bitmaps."
+    }
+  ]
+}

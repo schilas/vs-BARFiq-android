@@ -1,0 +1,15 @@
+{
+  "skill_name": "nowinandroid-architecture-rules",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Structure the ViewModel and domain calculation engine for the D&D character sheet so ability modifiers auto-calculate but allow custom text overrides like '15/18' for AC.",
+      "expected_output": "Separates pure-Kotlin SrdCalculationEngine in the domain layer from SheetViewModel in the UI layer, uses an OverridableField wrapper storing isOverridden and customOverrideText without mutating base scores, and exposes a single sealed SheetUiState via stateIn with SharingStarted.WhileSubscribed(5_000)."
+    },
+    {
+      "id": 2,
+      "prompt": "Write unit tests for SRD 5.2.1 HP damage, Temp HP absorption, and Death Save auto-reset rules.",
+      "expected_output": "Tests pure Kotlin domain classes directly in JVM unit tests without Robolectric or Android framework mocks, verifying Temp HP is depleted first, healing caps at Max HP, and Death Saves reset to 0 when Current HP >= 1."
+    }
+  ]
+}

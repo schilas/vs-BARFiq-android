@@ -1,0 +1,20 @@
+{
+  "skill_name": "android-offline-first-room",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Design the Room entity and DAO for storing a 4-page D&D character sheet that syncs with a Supabase JSONB column.",
+      "expected_output": "Creates a Room @Entity with UUID id, version, updated_at, sync_status, indexed user_id and sync_status columns, kotlinx.serialization TypeConverter with ignoreUnknownKeys = true, and file path references (not BLOBs) for the portrait."
+    },
+    {
+      "id": 2,
+      "prompt": "Implement the repository method when a user taps +1 HP on their character sheet so it works offline and syncs to Supabase.",
+      "expected_output": "Updates the Room database immediately on Dispatchers.IO, increments version, sets syncStatus = PENDING_UPLOAD, lets the DAO Flow update the UI, and triggers an asynchronous Supabase upsert without blocking the UI thread."
+    },
+    {
+      "id": 3,
+      "prompt": "How should we store and sync a 25MB uncompressed character portrait between Room and Supabase?",
+      "expected_output": "Stores the raw binary file on disk in filesDir (avoiding SQLite CursorWindow 2MB BLOB crashes), saves local and remote paths in Room, and uploads/downloads raw bytes to the private Supabase Storage bucket separately from metadata JSON sync."
+    }
+  ]
+}
