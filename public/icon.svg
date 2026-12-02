@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="BARFiq emblem">
+  <!-- We craft a crisp AURA emblem in Phthalo Green and Champagne Gold with geometric balance. -->
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0A5E4E" />
+      <stop offset="100%" stop-color="#093B33" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <circle cx="256" cy="256" r="176" fill="none" stroke="#D8C08A" stroke-width="18" />
+  <path d="M168 308c0-56 40-100 88-100s88 44 88 100v26H168v-26z" fill="#D8C08A" />
+  <circle cx="192" cy="184" r="26" fill="#F0EDE4" />
+  <circle cx="256" cy="156" r="28" fill="#F0EDE4" />
+  <circle cx="320" cy="184" r="26" fill="#F0EDE4" />
+  <rect x="200" y="346" width="112" height="18" rx="9" fill="#F0EDE4" />
+</svg>

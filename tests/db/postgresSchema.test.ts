@@ -1,0 +1,136 @@
+// @vitest-environment node
+// We execute the real Supabase PostgreSQL migration and seed SQL inside PGlite (Postgres 17 WASM)
+// to verify RLS enablement, immutable snapshots, 3-vote community verification, and idempotent stock deductions.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { PGlite } from '@electric-sql/pglite';
+import { describe, expect, it } from 'vitest';
+
+const migrationSql = readFileSync(
+  resolve(process.cwd(), 'supabase/migrations/20261202000001_barfiq_schema.sql'),
+  'utf8',
+);
+const seedSql = readFileSync(resolve(process.cwd(), 'supabase/seed.sql'), 'utf8');
+
+describe('Supabase PostgreSQL 17 schema, triggers, and RLS verification', () => {
+  it('applies full migration + seed, enables RLS on all public tables, and enforces triggers & idempotency', async () => {
+    const pg = new PGlite();
+
+    // Provide lightweight Supabase auth.uid() and roles stub so full RLS policies also compile cleanly.
+    await pg.exec(`
+      do $$ begin
+        if not exists (select 1 from pg_roles where rolname = 'authenticated') then
+          create role authenticated;
+        end if;
+        if not exists (select 1 from pg_roles where rolname = 'anon') then
+          create role anon;
+        end if;
+      end $$;
+      create schema if not exists auth;
+      create or replace function auth.uid() returns uuid language sql stable as $$
+        select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid;
+      $$;
+    `);
+
+    await pg.exec(migrationSql);
+    await pg.exec(seedSql);
+
+    // 1. Every public table must have Row-Level Security enabled.
+    const rlsCheck = await pg.query<{ relname: string; relrowsecurity: boolean }>(`
+      select c.relname, c.relrowsecurity
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relkind = 'r'
+      order by c.relname;
+    `);
+    expect(rlsCheck.rows.length).toBeGreaterThanOrEqual(34);
+    for (const row of rlsCheck.rows) {
+      expect(row.relrowsecurity, `RLS must be enabled on public.${row.relname}`).toBe(true);
+    }
+
+    // 2. Seed users, household, dog, stock lot, and community product.
+    const u1 = '11111111-1111-4111-8111-111111111111';
+    const u2 = '22222222-2222-4222-8222-222222222222';
+    const u3 = '33333333-3333-4333-8333-333333333333';
+    const u4 = '44444444-4444-4444-8444-444444444444';
+    const hhId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const dogId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const locId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const lotId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const feedId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const catId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+
+    await pg.exec(`
+      insert into public.users (id, email, display_name) values
+        ('${u1}', 'owner@barfiq.cz', 'Jana'),
+        ('${u2}', 'voter1@barfiq.cz', 'Petr'),
+        ('${u3}', 'voter2@barfiq.cz', 'Klara'),
+        ('${u4}', 'voter3@barfiq.cz', 'Tomas');
+      insert into public.households (id, name, created_by_user_id) values ('${hhId}', 'Domacnost', '${u1}');
+      insert into public.household_members (household_id, user_id, role) values ('${hhId}', '${u1}', 'OWNER');
+      insert into public.dogs (id, household_id, name, breed_id, sex, birth_date, current_weight_kg, target_weight_kg, life_stage, activity_level, bcs, mcs)
+        values ('${dogId}', '${hhId}', 'Argo', 'breed-border-collie', 'MALE', '2023-06-01', 20, 20, 'ADULT', 'NORMAL', 5, 'NORMAL');
+      insert into public.storage_locations (id, household_id, name, location_type) values ('${locId}', '${hhId}', 'Mrazak', 'FREEZER');
+      insert into public.stock_lots (id, household_id, storage_location_id, location_type, ref_kind, ref_id, label, batch_code, initial_grams, remaining_grams, initial_portions, remaining_portions, expires_at)
+        values ('${lotId}', '${hhId}', '${locId}', 'FREEZER', 'INGREDIENT', 'ing-beef-chuck', 'Hovezi davka', 'B-1', 1000, 1000, 4, 4, now() + interval '30 days');
+      insert into public.feeding_events (id, household_id, dog_id, client_operation_id, fed_at, logged_by_user_id)
+        values ('${feedId}', '${hhId}', '${dogId}', 'op-idem-001', now(), '${u1}');
+      insert into public.feeding_snapshots (feeding_event_id, household_id, dog_id, engine_version, total_grams, eligibility_status_at_feeding, nutrients_known_total_json, frozen_items_json)
+        values ('${feedId}', '${hhId}', '${dogId}', '2.0.0', 250, 'SUITABLE', '{}'::jsonb, '[]'::jsonb);
+    `);
+
+    // 3. Verify feeding_snapshots immutability trigger rejects UPDATE.
+    await expect(
+      pg.exec(`update public.feeding_snapshots set total_grams = 999 where feeding_event_id = '${feedId}';`),
+    ).rejects.toThrow(/immutable/i);
+
+    // 4. Verify idempotent stock deduction RPC deducts 250g ONCE even when replayed 3 times (DoD #8).
+    const r1 = await pg.query<{ applied: boolean }>(
+      `select public.apply_feeding_with_stock_deduction('${hhId}', '${lotId}', 'op-idem-001', 250, 1, '${feedId}', '${u1}') as applied;`,
+    );
+    const r2 = await pg.query<{ applied: boolean }>(
+      `select public.apply_feeding_with_stock_deduction('${hhId}', '${lotId}', 'op-idem-001', 250, 1, '${feedId}', '${u1}') as applied;`,
+    );
+    const r3 = await pg.query<{ applied: boolean }>(
+      `select public.apply_feeding_with_stock_deduction('${hhId}', '${lotId}', 'op-idem-001', 250, 1, '${feedId}', '${u1}') as applied;`,
+    );
+    expect(r1.rows[0].applied).toBe(true);
+    expect(r2.rows[0].applied).toBe(false);
+    expect(r3.rows[0].applied).toBe(false);
+
+    const lotAfter = await pg.query<{ remaining_grams: string; remaining_portions: number }>(
+      `select remaining_grams, remaining_portions from public.stock_lots where id = '${lotId}';`,
+    );
+    expect(Number(lotAfter.rows[0].remaining_grams)).toBe(750);
+    expect(lotAfter.rows[0].remaining_portions).toBe(3);
+
+    // 5. Verify community verification trigger: rejects self-vote and promotes on 3rd independent vote (DoD #6).
+    await pg.exec(`
+      insert into public.catalog_items (id, brand, name_cs, name_en, item_type, created_by_user_id)
+      values ('${catId}', 'BarfCZ', 'Hovezi mix', 'Beef mix', 'BARF_MIX', '${u1}');
+    `);
+
+    await expect(
+      pg.exec(`insert into public.community_verifications (catalog_item_id, user_id) values ('${catId}', '${u1}');`),
+    ).rejects.toThrow(/self-verify/i);
+
+    await pg.exec(`insert into public.community_verifications (catalog_item_id, user_id) values ('${catId}', '${u2}');`);
+    await pg.exec(`insert into public.community_verifications (catalog_item_id, user_id) values ('${catId}', '${u3}');`);
+
+    const midStatus = await pg.query<{ verification_status: string; confirmation_count: number }>(
+      `select verification_status, confirmation_count from public.catalog_items where id = '${catId}';`,
+    );
+    expect(midStatus.rows[0].verification_status).toBe('PENDING_REVIEW');
+    expect(midStatus.rows[0].confirmation_count).toBe(2);
+
+    await pg.exec(`insert into public.community_verifications (catalog_item_id, user_id) values ('${catId}', '${u4}');`);
+
+    const finalStatus = await pg.query<{ verification_status: string; confirmation_count: number }>(
+      `select verification_status, confirmation_count from public.catalog_items where id = '${catId}';`,
+    );
+    expect(finalStatus.rows[0].verification_status).toBe('VERIFIED');
+    expect(finalStatus.rows[0].confirmation_count).toBe(3);
+
+    await pg.close();
+  });
+});

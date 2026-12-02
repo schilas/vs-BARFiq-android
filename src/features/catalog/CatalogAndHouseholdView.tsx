@@ -1,0 +1,670 @@
+// We unite the USDA catalog, community product verification workflow, dog-filtered recipe gallery,
+// household role sharing (Owner/Admin/Member), legal consent receipt, and optional Supabase cloud setup.
+import { useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import {
+  CheckCircle2,
+  Cloud,
+  Copy,
+  Flag,
+  LogOut,
+  PlusCircle,
+  ShieldCheck,
+  Trash2,
+  UserPlus,
+} from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { CompressedPhotoInput } from '../../components/ui/CompressedPhotoInput';
+import { SafetyBadge } from '../../components/ui/SafetyBadge';
+import { useAppContext } from '../../context/AppContext';
+import { pruneHistoricalLocalCache } from '../../db/syncEngine';
+import { checkEligibility } from '../../domain/eligibilityEngine';
+import {
+  getSupabaseConfig,
+  saveSupabaseRuntimeConfig,
+  uploadCompressedMediaToStorage,
+} from '../../lib/supabaseClient';
+import type { CatalogItemType, HouseholdRole } from '../../types/domain';
+
+export function CatalogAndHouseholdView() {
+  const { t } = useTranslation();
+  const {
+    db,
+    repo,
+    currentUser,
+    households,
+    activeHouseholdId,
+    activeHouseholdRole,
+    setActiveHouseholdId,
+    activeDog,
+    locale,
+    signOut,
+    refreshHouseholds,
+  } = useAppContext();
+
+  // Community product submission state
+  const [brand, setBrand] = useState('');
+  const [productName, setProductName] = useState('');
+  const [itemType, setItemType] = useState<CatalogItemType>('BARF_MIX');
+  const [isComplete, setIsComplete] = useState(true);
+  const [hasDerivatives, setHasDerivatives] = useState(false);
+  const [primaryIngredientId, setPrimaryIngredientId] = useState('ing-beef-chuck');
+  const [rawLabelText, setRawLabelText] = useState('Hovězí svalovina 100 %');
+  const [labelPhotoDataUrl, setLabelPhotoDataUrl] = useState<string | null>(null);
+  const [labelPhotoStoragePath, setLabelPhotoStoragePath] = useState<string | null>(null);
+  const [onlySafeRecipes, setOnlySafeRecipes] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  // Household sharing state
+  const [newHouseholdName, setNewHouseholdName] = useState('');
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<Exclude<HouseholdRole, 'OWNER'>>('MEMBER');
+  const [joinCode, setJoinCode] = useState('');
+  const [lastInviteCode, setLastInviteCode] = useState<string | null>(null);
+
+  // Optional Supabase cloud configuration state
+  const existingCloud = getSupabaseConfig();
+  const [cloudUrl, setCloudUrl] = useState(existingCloud?.url ?? '');
+  const [cloudKey, setCloudKey] = useState(existingCloud?.publishableKey ?? '');
+
+  const ingredients = useLiveQuery(() => db.ingredients.toArray(), [db]) ?? [];
+  const catalogItems =
+    useLiveQuery(
+      () => db.catalogItems.filter((c) => !c.mergedIntoCatalogItemId).toArray(),
+      [db],
+    ) ?? [];
+  const compVersions = useLiveQuery(() => db.productCompositionVersions.toArray(), [db]) ?? [];
+  const communityRecipes =
+    useLiveQuery(() => db.recipes.filter((r) => r.isPublicCommunity).toArray(), [db]) ?? [];
+  const recipeVersions = useLiveQuery(() => db.recipeVersions.toArray(), [db]) ?? [];
+  // We listen using simple ID tags so catalog badges and consent receipts never flicker while saving.
+  const activeDogId = activeDog?.id ?? null;
+  const currentUserId = currentUser?.id ?? null;
+
+  const restrictions =
+    useLiveQuery(
+      async () =>
+        activeDogId ? await db.dogRestrictions.where('dogId').equals(activeDogId).toArray() : [],
+      [db, activeDogId],
+    ) ?? [];
+  const members =
+    useLiveQuery(
+      async () =>
+        activeHouseholdId
+          ? await db.householdMembers.where('householdId').equals(activeHouseholdId).toArray()
+          : [],
+      [db, activeHouseholdId],
+    ) ?? [];
+  const latestConsent = useLiveQuery(
+    async () => (currentUserId ? await repo.getLatestConsent(currentUserId) : null),
+    [repo, currentUserId],
+  );
+
+  const ctx = useMemo(
+    () => ({
+      ingredientsById: Object.fromEntries(ingredients.map((i) => [i.id, i])),
+      catalogItemsById: Object.fromEntries(catalogItems.map((c) => [c.id, c])),
+      compositionVersionsById: Object.fromEntries(compVersions.map((v) => [v.id, v])),
+      recipeVersionsById: Object.fromEntries(recipeVersions.map((v) => [v.id, v])),
+      stockLotsById: {},
+    }),
+    [ingredients, catalogItems, compVersions, recipeVersions],
+  );
+
+  if (!currentUser || !activeHouseholdId) {
+    return null;
+  }
+
+  const handleSubmitProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!brand.trim() || !productName.trim()) return;
+
+    const effectiveComplete = isComplete && !hasDerivatives;
+    await repo.submitCommunityProduct(currentUser.id, {
+      brand,
+      nameCs: productName,
+      nameEn: productName,
+      itemType,
+      isCompositionComplete: effectiveComplete,
+      lines: [
+        {
+          id: `line-${Date.now()}`,
+          ingredientId: hasDerivatives ? null : primaryIngredientId,
+          rawLabelText: hasDerivatives
+            ? 'Maso a výrobky živočišného původu (živočišné deriváty)'
+            : rawLabelText,
+          percentage: effectiveComplete ? 100 : null,
+          hasGenericDeclaration: hasDerivatives,
+        },
+      ],
+      nutrientsPer100g: {
+        energy_kcal: 170,
+        protein_g: 17,
+        fat_g: 11,
+      },
+      functionalTags: [],
+      labelPhotoDataUrl,
+      labelPhotoStoragePath,
+    });
+
+    setBrand('');
+    setProductName('');
+    setLabelPhotoDataUrl(null);
+    setFeedback('Produkt byl okamžitě zveřejněn se štítkem Čeká na schválení.');
+  };
+
+  const handleCreateHousehold = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newHouseholdName.trim()) return;
+    const hh = await repo.createHousehold(currentUser, newHouseholdName);
+    setNewHouseholdName('');
+    await refreshHouseholds();
+    setActiveHouseholdId(hh.id);
+  };
+
+  const handleInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteEmail.trim()) return;
+    try {
+      const inv = await repo.createInvitation(
+        activeHouseholdId,
+        currentUser.id,
+        inviteEmail,
+        inviteRole,
+      );
+      setLastInviteCode(inv.inviteCode);
+      setInviteEmail('');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Chyba pozvánky.');
+    }
+  };
+
+  const handleJoinInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!joinCode.trim()) return;
+    try {
+      await repo.acceptInvitation(joinCode, currentUser);
+      setJoinCode('');
+      await refreshHouseholds();
+      setFeedback('Připojení k domácnosti proběhlo úspěšně.');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Neplatný zvací kód.');
+    }
+  };
+
+  const handleSaveCloud = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cloudUrl.trim() || !cloudKey.trim()) {
+      saveSupabaseRuntimeConfig(null);
+      setFeedback('Cloudové nastavení vymazáno - aplikace běží čistě offline.');
+      return;
+    }
+    saveSupabaseRuntimeConfig({ url: cloudUrl.trim(), publishableKey: cloudKey.trim() });
+    setFeedback('Supabase připojení uloženo.');
+  };
+
+  return (
+    <div className="space-y-6">
+      {feedback && (
+        <div
+          role="status"
+          className="rounded-lg border p-3 text-sm font-medium"
+          style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--aura-phthalo)' }}
+        >
+          {feedback}
+        </div>
+      )}
+
+      {/* Community Commercial Products + Submission Form */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <section className="aura-card p-5">
+          <h1 className="m-0 mb-3 text-2xl font-bold">{t('catalog.communityProductsTitle')}</h1>
+          <div className="space-y-3">
+            {catalogItems.map((item) => {
+              const verdict = checkEligibility('CATALOG_ITEM', item.id, restrictions, ctx);
+              return (
+                <div
+                  key={item.id}
+                  className="rounded-lg border p-3.5"
+                  style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div className="font-semibold text-sm">
+                        {item.brand} - {locale === 'cs' ? item.nameCs : item.nameEn}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                        <span
+                          className="rounded px-2 py-0.5 font-semibold"
+                          style={{
+                            backgroundColor:
+                              item.verificationStatus === 'VERIFIED'
+                                ? '#0A5E4E'
+                                : 'rgba(216, 192, 138, 0.35)',
+                            color: item.verificationStatus === 'VERIFIED' ? '#F0EDE4' : 'var(--text-primary)',
+                          }}
+                        >
+                          {t(`catalog.status${item.verificationStatus}`)} ({item.confirmationCount}/3)
+                        </span>
+                        <SafetyBadge status={verdict.status} />
+                      </div>
+                    </div>
+
+                    {item.labelPhotoDataUrl && (
+                      <img
+                        src={item.labelPhotoDataUrl}
+                        alt={item.nameCs}
+                        className="h-14 w-14 rounded object-cover"
+                      />
+                    )}
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {item.verificationStatus !== 'VERIFIED' &&
+                      item.createdByUserId !== currentUser.id && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await repo.confirmCommunityProduct(item.id, currentUser.id, false);
+                            setFeedback('Potvrzení správnosti uloženo.');
+                          }}
+                          className="aura-btn-secondary text-xs"
+                        >
+                          <CheckCircle2 size={14} aria-hidden="true" />
+                          <span>{t('catalog.confirmAccuracyCta', { count: item.confirmationCount })}</span>
+                        </button>
+                      )}
+
+                    {item.verificationStatus !== 'VERIFIED' && currentUser.isSystemAdmin && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await repo.confirmCommunityProduct(item.id, currentUser.id, true);
+                          setFeedback('Produkt schválen administrátorem jako Ověřený komunitní údaj.');
+                        }}
+                        className="aura-btn-primary text-xs"
+                      >
+                        <ShieldCheck size={14} aria-hidden="true" />
+                        <span>{t('catalog.adminVerifyCta')}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await repo.reportCommunityProduct(
+                          item.id,
+                          currentUser.id,
+                          'Nahlášena nepřesnost složení na etiketě',
+                        );
+                        setFeedback('Hlášení chyby bylo odesláno ke kontrole.');
+                      }}
+                      className="aura-btn-secondary text-xs"
+                    >
+                      <Flag size={14} aria-hidden="true" />
+                      <span>{t('catalog.reportErrorCta')}</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Submit Community Product Form */}
+        <section className="aura-card p-5">
+          <h2 className="m-0 mb-3 text-lg font-bold">{t('catalog.submitProductCta')}</h2>
+          <form onSubmit={handleSubmitProduct} className="space-y-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div>
+                <label htmlFor="comm-brand" className="text-xs font-medium">
+                  {t('catalog.brandLabel')}
+                </label>
+                <input
+                  id="comm-brand"
+                  type="text"
+                  required
+                  value={brand}
+                  onChange={(e) => setBrand(e.target.value)}
+                  className="aura-input"
+                  placeholder="Např. Vetamix"
+                />
+              </div>
+              <div>
+                <label htmlFor="comm-type" className="text-xs font-medium">
+                  Typ produktu
+                </label>
+                <select
+                  id="comm-type"
+                  value={itemType}
+                  onChange={(e) => setItemType(e.target.value as CatalogItemType)}
+                  className="aura-input"
+                >
+                  <option value="BARF_MIX">BARF směs</option>
+                  <option value="CANNED">Konzerva</option>
+                  <option value="TREAT">Pamlsek</option>
+                  <option value="SUPPLEMENT">Doplněk stravy</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="comm-name" className="text-xs font-medium">
+                {t('catalog.productNameLabel')}
+              </label>
+              <input
+                id="comm-name"
+                type="text"
+                required
+                value={productName}
+                onChange={(e) => setProductName(e.target.value)}
+                className="aura-input"
+                placeholder="Např. Jehněčí BARF komplet"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="comm-primary-ing" className="text-xs font-medium">
+                Hlavní surovina (pro kontrolu alergenů)
+              </label>
+              <select
+                id="comm-primary-ing"
+                disabled={hasDerivatives}
+                value={primaryIngredientId}
+                onChange={(e) => setPrimaryIngredientId(e.target.value)}
+                className="aura-input"
+              >
+                {ingredients.map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {locale === 'cs' ? i.nameCs : i.nameEn}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="comm-label-text" className="text-xs font-medium">
+                Text složení z etikety
+              </label>
+              <input
+                id="comm-label-text"
+                type="text"
+                value={rawLabelText}
+                onChange={(e) => setRawLabelText(e.target.value)}
+                className="aura-input"
+              />
+            </div>
+
+            <label className="flex cursor-pointer items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={isComplete}
+                onChange={(e) => setIsComplete(e.target.checked)}
+                className="h-4 w-4 accent-[#0A5E4E]"
+              />
+              <span>{t('catalog.completeCompositionLabel')}</span>
+            </label>
+
+            <label className="flex cursor-pointer items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={hasDerivatives}
+                onChange={(e) => {
+                  setHasDerivatives(e.target.checked);
+                  if (e.target.checked) setIsComplete(false);
+                }}
+                className="h-4 w-4 accent-[#B45309]"
+              />
+              <span>{t('catalog.genericDerivativesLabel')}</span>
+            </label>
+
+            <CompressedPhotoInput
+              id="comm-label-photo"
+              label="Fotografie etikety (automatická komprese max 1200 px)"
+              onCompressed={async (res) => {
+                setLabelPhotoDataUrl(res.dataUrl);
+                const path = await uploadCompressedMediaToStorage(
+                  currentUser.id,
+                  'labels',
+                  `label-${Date.now()}`,
+                  res.blob,
+                  res.mimeType,
+                );
+                setLabelPhotoStoragePath(path);
+              }}
+            />
+
+            <button type="submit" className="aura-btn-primary w-full">
+              <PlusCircle size={17} aria-hidden="true" />
+              <span>{t('catalog.submitProductCta')}</span>
+            </button>
+          </form>
+        </section>
+      </div>
+
+      {/* Phase 3: Community Recipe Gallery Auto-Filtered for Active Dog */}
+      <section className="aura-card p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="m-0 text-lg font-bold">{t('catalog.communityRecipesTitle')}</h2>
+          <label className="inline-flex cursor-pointer items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={onlySafeRecipes}
+              onChange={(e) => setOnlySafeRecipes(e.target.checked)}
+              className="h-4 w-4 accent-[#0A5E4E]"
+            />
+            <span>{t('catalog.onlySafeFilter')}</span>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {communityRecipes
+            .map((rec) => ({
+              rec,
+              verdict: checkEligibility('RECIPE_VERSION', rec.activeVersionId, restrictions, ctx),
+            }))
+            .filter(({ verdict }) => (!onlySafeRecipes ? true : verdict.canAutoPlan))
+            .map(({ rec, verdict }) => (
+              <div
+                key={rec.id}
+                className="flex flex-col justify-between gap-3 rounded-lg border p-3.5"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
+              >
+                <div>
+                  <div className="mb-1 flex items-start justify-between gap-2">
+                    <strong className="text-sm">{rec.name}</strong>
+                    <SafetyBadge status={verdict.status} />
+                  </div>
+                  <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    {rec.description}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await repo.copyCommunityRecipeToHousehold(
+                      currentUser.id,
+                      rec.id,
+                      activeHouseholdId,
+                    );
+                    setFeedback(`Recept "${rec.name}" uložen do vaší domácnosti.`);
+                  }}
+                  className="aura-btn-secondary text-xs"
+                >
+                  <Copy size={14} aria-hidden="true" />
+                  <span>{t('catalog.saveRecipeToHousehold')}</span>
+                </button>
+              </div>
+            ))}
+        </div>
+      </section>
+
+      {/* Household Sharing (Owner / Admin / Member) + Supabase Cloud Settings + Consent Receipt */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <section className="aura-card p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="m-0 text-lg font-bold">{t('catalog.householdTitle')}</h2>
+            <span className="rounded px-2 py-0.5 text-xs font-semibold" style={{ backgroundColor: 'var(--bg-elevated)' }}>
+              Role: {activeHouseholdRole}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {households.map(({ household, role }) => (
+              <button
+                key={household.id}
+                type="button"
+                onClick={() => setActiveHouseholdId(household.id)}
+                className={
+                  household.id === activeHouseholdId
+                    ? 'aura-btn-primary text-xs'
+                    : 'aura-btn-secondary text-xs'
+                }
+              >
+                {household.name} ({role})
+              </button>
+            ))}
+          </div>
+
+          <ul className="m-0 list-none space-y-1.5 p-0 text-sm">
+            {members.map((m) => (
+              <li
+                key={m.id}
+                className="flex items-center justify-between rounded border px-3 py-2"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <span>
+                  {m.displayName} ({m.userEmail})
+                </span>
+                <span className="font-semibold text-xs">{m.role}</span>
+              </li>
+            ))}
+          </ul>
+
+          {(activeHouseholdRole === 'OWNER' || activeHouseholdRole === 'ADMIN') && (
+            <form onSubmit={handleInvite} className="flex flex-wrap gap-2">
+              <input
+                type="email"
+                required
+                aria-label={t('catalog.inviteEmailLabel')}
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder={t('catalog.inviteEmailLabel')}
+                className="aura-input flex-1"
+              />
+              <select
+                aria-label="Role pozvaného člena"
+                value={inviteRole}
+                onChange={(e) => setInviteRole(e.target.value as Exclude<HouseholdRole, 'OWNER'>)}
+                className="aura-input w-28 text-xs"
+              >
+                <option value="MEMBER">Member</option>
+                <option value="ADMIN">Admin</option>
+              </select>
+              <button type="submit" className="aura-btn-secondary text-xs">
+                <UserPlus size={15} aria-hidden="true" />
+                <span>{t('catalog.inviteCta')}</span>
+              </button>
+            </form>
+          )}
+
+          {lastInviteCode && (
+            <p className="m-0 text-xs font-semibold" style={{ color: 'var(--aura-phthalo)' }}>
+              Zvací kód pro nového člena: <span className="font-display">{lastInviteCode}</span>
+            </p>
+          )}
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <form onSubmit={handleCreateHousehold} className="flex gap-2">
+              <input
+                type="text"
+                value={newHouseholdName}
+                onChange={(e) => setNewHouseholdName(e.target.value)}
+                placeholder="Název nové domácnosti"
+                className="aura-input text-xs"
+              />
+              <button type="submit" className="aura-btn-secondary shrink-0 text-xs">
+                {t('app.add')}
+              </button>
+            </form>
+
+            <form onSubmit={handleJoinInvite} className="flex gap-2">
+              <input
+                type="text"
+                value={joinCode}
+                onChange={(e) => setJoinCode(e.target.value)}
+                placeholder={t('catalog.acceptInviteLabel')}
+                className="aura-input text-xs"
+              />
+              <button type="submit" className="aura-btn-secondary shrink-0 text-xs">
+                {t('catalog.acceptInviteCta')}
+              </button>
+            </form>
+          </div>
+        </section>
+
+        {/* Supabase Cloud Config, Legal Consent Receipt & Cache Maintenance */}
+        <section className="aura-card p-5 space-y-4">
+          <h2 className="m-0 inline-flex items-center gap-2 text-lg font-bold">
+            <Cloud size={18} aria-hidden="true" />
+            <span>{t('catalog.cloudConfigTitle')}</span>
+          </h2>
+          <p className="m-0 text-xs" style={{ color: 'var(--text-muted)' }}>
+            {t('catalog.cloudConfigHint')}
+          </p>
+
+          <form onSubmit={handleSaveCloud} className="space-y-2.5">
+            <input
+              type="url"
+              value={cloudUrl}
+              onChange={(e) => setCloudUrl(e.target.value)}
+              placeholder="https://<20-znaku-ref>.supabase.co"
+              className="aura-input text-xs"
+            />
+            <input
+              type="text"
+              value={cloudKey}
+              onChange={(e) => setCloudKey(e.target.value)}
+              placeholder="sb_publishable_..."
+              className="aura-input text-xs"
+            />
+            <button type="submit" className="aura-btn-secondary w-full text-xs">
+              {t('catalog.saveCloudConfig')}
+            </button>
+          </form>
+
+          {latestConsent && (
+            <div className="rounded-lg border p-3 text-xs" style={{ borderColor: 'var(--border-subtle)' }}>
+              <ShieldCheck size={14} className="mr-1 inline" aria-hidden="true" />
+              {t('consent.acceptedReceipt', {
+                version: latestConsent.consentVersion,
+                date: latestConsent.acceptedAt.slice(0, 16).replace('T', ' '),
+              })}
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await pruneHistoricalLocalCache(db);
+                setFeedback(
+                  `Lokální cache vyčištěna (smazáno ${res.prunedFeedingEvents} starších synchronizovaných záznamů).`,
+                );
+              }}
+              className="aura-btn-secondary text-xs"
+            >
+              <Trash2 size={14} aria-hidden="true" />
+              <span>{t('catalog.pruneCacheCta')}</span>
+            </button>
+
+            <button type="button" onClick={() => void signOut()} className="aura-btn-secondary text-xs">
+              <LogOut size={14} aria-hidden="true" />
+              <span>{t('app.signOut')}</span>
+            </button>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

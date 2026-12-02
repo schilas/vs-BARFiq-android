@@ -1,43 +1,50 @@
-# BARFiq Implementation Plan & Progress Tracker
+# BARFiq Implementation Plan
 
-Last updated: 2026-12-02
+Tracks all phases, components, and verification checkpoints for BARFiq Web, PWA, and Capacitor Android (`barfiq_product_requirements_prompt_prp_v2_0.md`). Updated continuously after every logical step.
 
-## Phase 1: Governance Files, Project Scaffolding & Test Harness
-- [x] Create `WORKSPACE_SKILLS.md`, `CONTINUITY.md`, `SPEC.md`, `IMPLEMENTATION_PLAN.md`, `.gitignore`, `.env.example`
-- [ ] Scaffold `package.json`, `tsconfig.json`, `vite.config.ts` (PWA + Vitest), `eslint.config.js`, `index.html`, and deterministic PWA icons (`public/icon.svg`, `pwa-192x192.png`, `pwa-512x512.png`)
-- [ ] Verify `npx tsc --noEmit` and initial smoke test via `npx vitest run`
+## Phase 0: Governance & Project Scaffolding
+- [x] Create `WORKSPACE_SKILLS.md`, `CONTINUITY.md`, `SPEC.md`, and `IMPLEMENTATION_PLAN.md`
+- [x] Scaffold Vite + React 19 + TypeScript + Tailwind v4 + PWA + Capacitor + Vitest (`package.json`, `tsconfig.json`, `vite.config.ts`, `eslint.config.js`, `.gitignore`, `.env.example`)
+- [x] Install dependencies and verify smoke test + `tsc --noEmit`
 
-## Phase 2: Domain Contracts, Reference Catalogs & Deterministic Nutrition Engine (TDD)
-- [ ] Define strict TypeScript contracts (`src/types/domain.ts`) and Zod boundary schemas (`src/validation/schemas.ts`)
-- [ ] Author reference catalogs: `src/data/breedsCatalog.ts` (25+ breeds across 5 sizes + crossbreeds), `src/data/nutrientsCatalog.ts` (Layer 1 micronutrients + Layer 2 functional tags), `src/data/seedIngredients.ts` (35+ USDA raw ingredients + sample commercial items + starter recipes)
-- [ ] TDD Slice 2A: `src/domain/nutritionTargets.ts` + `tests/domain/nutritionTargets.test.ts` (exact age, MBW, RER/MER, dynamic FEDIAF micronutrient ranges)
-- [ ] TDD Slice 2B: `src/domain/nutritionEngine.ts` + `tests/domain/nutritionEngine.test.ts` (Layer 1 null="unknown" aggregation, Ca:P ratio, daily/weekly/monthly balance, Layer 2 functional frequency alerts)
+## Phase 1: Domain Contracts, Reference Catalogs & Dynamic Dog Needs (TDD)
+- [x] Define strict domain types (`src/types/domain.ts`)
+- [x] Seed 35+ dog breeds (`src/data/breeds.ts`), Layer 1 micronutrients + Layer 2 functional tags (`src/data/nutrients.ts`), and 45+ USDA raw BARF ingredients + sample commercial mixes (`src/data/catalogSeed.ts`)
+- [x] TDD: Implement and verify dynamic FEDIAF dog nutritional needs calculator (`src/domain/dogNeeds.ts`, `tests/domain/dogNeeds.test.ts`)
 
-## Phase 3: Hard Safety Engine, Inventory/Batching, Auto-Planner & Community/Health Engines (TDD)
-- [ ] TDD Slice 3A: `src/domain/safetyEngine.ts` + `tests/domain/safetyEngine.test.ts` (recursive allergen/alias/group check, incomplete composition -> `CANNOT_VERIFY`, future plan `NEEDS_REVIEW` invalidation)
-- [ ] TDD Slice 3B: `src/domain/inventoryEngine.ts` + `tests/domain/inventoryEngine.test.ts` (recipe versioning, freezer batch yield/portions, immutable `FeedingSnapshot`, FEFO expiry & low-stock alerts)
-- [ ] TDD Slice 3C: `src/domain/plannerEngine.ts` + `tests/domain/plannerEngine.test.ts` (MANUAL / AUTO_GENERATE / OPTIMIZE weekly planner strictly excluding `FORBIDDEN`/`CANNOT_VERIFY`, FEFO stock use, shopping list with optional manual pricing)
-- [ ] TDD Slice 3D: `src/domain/communityWorkflow.ts`, `src/domain/imageCompression.ts`, `src/domain/syncPolicy.ts`, `src/domain/veterinaryPdf.ts` + full unit test suites
+## Phase 2: Recursive Safety Engine & Two-Layer Nutrition Engine (TDD)
+- [x] TDD: Implement recursive allergen/intolerance & `CANNOT_VERIFY` engine + future plan invalidation (`src/domain/eligibilityEngine.ts`, `tests/domain/eligibilityEngine.test.ts`)
+- [x] TDD: Implement Layer 1 quantitative micronutrient aggregator (`null` = `"unknown"`, never `0`, `Ca:P` ratio) (`src/domain/nutritionEngine.ts`)
+- [x] TDD: Implement Layer 2 functional bioactive frequency tracker & missing-group alerts (`src/domain/functionalTracker.ts`, `tests/domain/nutritionAndFunctional.test.ts`)
 
-## Phase 4: Supabase PostgreSQL Schema, RLS Policies & PGlite Verification (TDD)
-- [ ] Write `supabase/config.toml`, `supabase/migrations/20261202000001_barfiq_initial_schema.sql`, and `supabase/seed.sql` (all PRP Section 6 tables, FK indexes, `TO authenticated` RLS, `WITH CHECK`, immutability & verification triggers, idempotent stock RPC, Storage policies)
-- [ ] Verify migrations, RLS household isolation, snapshot immutability, idempotent stock RPC, and 3-user community verification trigger via `tests/database/supabaseMigrations.test.ts` on `@electric-sql/pglite`
+## Phase 3: Recipes, Batching, Deterministic Auto-Planner & Shopping Lists (TDD)
+- [x] TDD: Implement versioned recipes, freezer batch yield/portion calculator, FEFO sorting, and expiry/low-stock alerts (`src/domain/recipeBatching.ts`)
+- [x] TDD: Implement deterministic weekly auto-planner (`MANUAL`, `AUTO_GENERATE`, `OPTIMIZE`) and stock-deducted shopping list with optional manual pricing (`src/domain/mealPlanner.ts`, `tests/domain/recipeAndPlanner.test.ts`)
 
-## Phase 5: Offline-First Dexie.js Database, Idempotent Sync Queue & Supabase Client (TDD)
-- [ ] Implement `src/db/database.ts`, `src/db/seedLocalDb.ts`, `src/lib/supabase.ts`, `src/db/repository.ts`
-- [ ] Verify consent gating, household roles (`OWNER`/`ADMIN`/`MEMBER`), idempotent offline feeding stock deduction (no double-deduction), and 90-day synced log pruning via `tests/db/offlineSyncAndIdempotency.test.ts`
+## Phase 4: Supabase PostgreSQL Schema, RLS, PGlite Verification & Media/PDF Utilities (TDD)
+- [x] Author full PostgreSQL schema, RLS policies, grants, triggers, idempotent stock RPC, and storage policies (`supabase/migrations/20261202000001_barfiq_schema.sql`, `supabase/seed.sql`)
+- [x] TDD: Verify schema, RLS enabled flags, 3-user community auto-verification trigger, and idempotent stock RPC against PostgreSQL 17 WASM (`tests/db/postgresSchema.test.ts`)
+- [x] TDD: Implement mandatory client-side `<= 1200px` WebP/JPEG image compressor (`src/lib/imageCompression.ts`), Supabase client (`src/lib/supabaseClient.ts`), and Veterinary PDF report generator (`src/domain/vetReportPdf.ts`, `tests/lib/imageAndPdf.test.ts`)
 
-## Phase 6: Localization (CZ/EN), AURA Design Tokens & Complete UI Application
-- [ ] Implement `src/i18n/index.ts`, `src/i18n/locales/cs.json`, `src/i18n/locales/en.json` (100% parity, zero em-dashes)
-- [ ] Implement AURA Light & Dark CSS tokens (`src/styles/tokens.css`, `src/styles/app.css`) with WCAG AA contrast, `>=44px` targets, tactile motion, and reduced-motion support
-- [ ] Build `AppContext`, `AuthScreen`, `LegalConsentGate`, `AppShell`, `EligibilityBadge`, `ImageUploadField`
-- [ ] Build all 5 screens: `DashboardPage`, `PlannerAndLogPage`, `InventoryPage`, `DogsAndHealthPage`, `CatalogAndHouseholdPage`
+## Phase 5: Offline-First Dexie.js Database, Idempotent Sync Queue & 90-Day Window (TDD)
+- [x] TDD: Implement Dexie 4 IndexedDB schema (`src/db/barfiqDb.ts`), offline-first repositories (`src/db/repositories.ts`), idempotent sync queue & 90-day local cache pruner (`src/db/syncEngine.ts`, `tests/db/offlineSyncAndRepos.test.ts`)
 
-## Phase 7: UI Integration Tests, Design Compliance, PWA Build & Capacitor Android
-- [ ] Implement `tests/ui/appFlows.test.tsx` and `tests/ui/designCompliance.test.ts` and verify all tests pass
-- [ ] Configure `capacitor.config.ts`, run production `npm run build` (verifying PWA manifest + service worker), and run `npx cap add android` + `npx cap sync android`
+## Phase 6: Localization (CZ/EN) & AURA Light/Dark Design System (TDD)
+- [x] TDD: Create complete Czech (`cs.json`) and English (`en.json`) bundles with 100% key parity, zero em/en-dashes, and zero emojis (`src/i18n/`, `tests/lib/i18n.test.ts`)
+- [x] Implement AURA Light & Dark tokens (`src/styles/tokens.css`), `AppContext.tsx`, `AppShell.tsx` (5-item Hick's Law nav), `SafetyBadge.tsx`, `SearchableSelect.tsx`, and `CompressedPhotoInput.tsx`
 
-## Phase 8: Completion Gate, Code Review & Diataxis Documentation
-- [ ] Run full verification suite: `npx vitest run`, `npx tsc --noEmit`, `npm run lint`, `npm run build`, `npx cap sync android`, `npm audit --omit=dev`
-- [ ] Create `documentation/user_documentation.md` and `documentation/technical_documentation.md` following `documentation-writer` skill
-- [ ] Update `IMPLEMENTATION_PLAN.md` and `CONTINUITY.md`, verify clean `git status`, and output final verification checklist
+## Phase 7: Complete Feature Views & End-to-End Integration Tests (TDD)
+- [x] Implement `AuthAndConsentGate.tsx` (Email/Password + Google OAuth + Local Mode + Mandatory Liability Waiver)
+- [x] Implement `DiaryView.tsx` (Quick meal log, live recursive safety warning, immutable snapshots, Layer 1 & Layer 2 dashboard)
+- [x] Implement `PlannerView.tsx` (Manual / Auto-Generate / Optimize weekly plan, `NEEDS_REVIEW` banner, Shopping List with optional manual prices)
+- [x] Implement `StockAndRecipesView.tsx` (Freezer/Fridge/Pantry FEFO stock, expiry/low-stock alerts, versioned Recipe & Batch Producer)
+- [x] Implement `DogsAndHealthView.tsx` (Breed catalog, dynamic needs, profile versions, restrictions, Weight/Stool/Vet logs & PDF export)
+- [x] Implement `CatalogAndHouseholdView.tsx` (USDA + Community catalog with `PENDING_REVIEW -> VERIFIED`, label photos, error reports, dog-filtered Community Recipes gallery, Household Owner/Admin/Member sharing)
+- [x] TDD: End-to-end UI flow integration tests (`tests/ui/barfiqFlows.test.tsx`)
+
+## Phase 8: PWA Assets, Capacitor Android Sync, Full Audit & Diataxis Documentation
+- [x] Generate AURA PWA icons (`public/favicon.svg`, `public/pwa-192x192.png`, `public/pwa-512x512.png`) and build Workbox PWA bundle (`npm run build`)
+- [x] Configure `capacitor.config.ts`, generate & sync native Android project (`npx cap add android` + `npx cap sync android`)
+- [x] Run full verification gate (`npm test`, `npx tsc --noEmit`, `npm run lint`, `npm run build`, zero em/en-dash audit, live preview HTTP 200 smoke check)
+- [x] Create Diataxis Confluence documentation (`documentation/user_documentation.md` and `documentation/technical_documentation.md`)
+- [x] Final review, update `CONTINUITY.md` & `IMPLEMENTATION_PLAN.md`, and complete `/goal` checklist

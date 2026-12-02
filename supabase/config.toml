@@ -1,0 +1,23 @@
+# Supabase local & deployment configuration for BARFiq
+# Source: https://supabase.com/docs/guides/cli/config
+project_id = "barfiq"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public"]
+extra_search_path = ["public"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 17
+
+[storage]
+enabled = true
+file_size_limit = "5MiB"
+
+[auth]
+enabled = true
+enable_signup = true
+minimum_password_length = 8

@@ -1,0 +1,182 @@
+/* We define AURA brand colors, Space Grotesk + Inter typography, Light/Dark themes, and accessible tactile motion. */
+/* Source: .agents/skills/brand-identity/resources/design-tokens.json */
+@import "tailwindcss";
+
+:root {
+  /* AURA Core Palette */
+  --aura-phthalo: #0A5E4E;
+  --aura-gold: #D8C08A;
+  --aura-forest: #093B33;
+  --aura-sand: #F0EDE4;
+  --aura-onyx: #071B1E;
+
+  /* Semantic Light Theme (Sand surfaces instead of stark white) */
+  --bg-canvas: #F5F2EA;
+  --bg-surface: #F0EDE4;
+  --bg-elevated: #E6E1D5;
+  --bg-nav: #0A5E4E;
+  --text-primary: #071B1E;
+  --text-secondary: #223B3F;
+  --text-muted: #465B5E;
+  --text-on-brand: #F0EDE4;
+  --border-subtle: rgba(7, 27, 30, 0.14);
+  --border-strong: rgba(7, 27, 30, 0.28);
+
+  --cta-bg: #D8C08A;
+  --cta-fg: #071B1E;
+  --cta-hover: #CBB074;
+
+  /* Accessible Safety Colors (always paired with Lucide SVG icons and text labels) */
+  --safety-suitable-bg: #0A5E4E;
+  --safety-suitable-fg: #F0EDE4;
+  --safety-pref-bg: #D8C08A;
+  --safety-pref-fg: #071B1E;
+  --safety-verify-bg: #B45309;
+  --safety-verify-fg: #FFFBF0;
+  --safety-forbidden-bg: #B91C1C;
+  --safety-forbidden-fg: #FFF5F5;
+
+  /* Motion & Focus */
+  --ease-snappy: cubic-bezier(0.16, 1, 0.3, 1);
+  --focus-ring: #0A5E4E;
+}
+
+[data-theme='dark'] {
+  --bg-canvas: #071B1E;
+  --bg-surface: #093B33;
+  --bg-elevated: #0E4D42;
+  --bg-nav: #051316;
+  --text-primary: #F0EDE4;
+  --text-secondary: #D7D3C8;
+  --text-muted: #A9B5B0;
+  --text-on-brand: #F0EDE4;
+  --border-subtle: rgba(240, 237, 228, 0.16);
+  --border-strong: rgba(216, 192, 138, 0.4);
+  --focus-ring: #D8C08A;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100dvh;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-size: 16px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4,
+.font-display {
+  font-family: 'Space Grotesk', system-ui, sans-serif;
+  text-wrap: balance;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tactile button compression and accessible touch targets (>= 44x44px) */
+button,
+a,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2.5px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.aura-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  transition: border-color 180ms var(--ease-snappy), background-color 180ms var(--ease-snappy);
+}
+
+.aura-btn-primary {
+  background-color: var(--cta-bg);
+  color: var(--cta-fg);
+  border: 1px solid rgba(7, 27, 30, 0.18);
+  border-radius: 8px;
+  min-height: 44px;
+  padding: 0.625rem 1.125rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  transition: transform 140ms var(--ease-snappy), background-color 160ms ease;
+}
+
+.aura-btn-primary:hover:not(:disabled) {
+  background-color: var(--cta-hover);
+}
+
+.aura-btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.aura-btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.aura-btn-secondary {
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  min-height: 44px;
+  padding: 0.5rem 1rem;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  transition: transform 140ms var(--ease-snappy), background-color 160ms ease;
+}
+
+.aura-btn-secondary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.aura-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.55rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 1rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

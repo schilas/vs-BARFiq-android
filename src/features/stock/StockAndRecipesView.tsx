@@ -1,0 +1,493 @@
+// We track Freezer, Fridge, and Pantry packs by soonest expiry (FEFO) and build versioned freezer batches.
+import { useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { AlertTriangle, ChefHat, PackagePlus, Snowflake } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { SearchableSelect } from '../../components/ui/SearchableSelect';
+import { useAppContext } from '../../context/AppContext';
+import { calculateDogNutritionalNeeds } from '../../domain/dogNeeds';
+import { evaluateStockAlerts, sortLotsFefo } from '../../domain/recipeBatching';
+import type { RecipeLine, StorageLocationType } from '../../types/domain';
+
+export function StockAndRecipesView() {
+  const { t } = useTranslation();
+  const { db, repo, currentUser, activeHouseholdId, dogs, locale } = useAppContext();
+
+  const [locationFilter, setLocationFilter] = useState<'ALL' | StorageLocationType>('ALL');
+  const [stockIngredientId, setStockIngredientId] = useState('ing-beef-chuck');
+  const [stockLocType, setStockLocType] = useState<StorageLocationType>('FREEZER');
+  const [stockGrams, setStockGrams] = useState('1000');
+  const [stockPortions, setStockPortions] = useState('4');
+  const [stockBatchCode, setStockBatchCode] = useState('S-01');
+  const [stockExpires, setStockExpires] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 30);
+    return d.toISOString().slice(0, 10);
+  });
+
+  // Recipe & Freezer Batch state
+  const [recipeName, setRecipeName] = useState('');
+  const [recipeDesc, setRecipeDesc] = useState('');
+  const [recipeLines, setRecipeLines] = useState<RecipeLine[]>([
+    { id: 'rl-init-1', refKind: 'INGREDIENT', refId: 'ing-beef-chuck', grams: 1400 },
+    { id: 'rl-init-2', refKind: 'INGREDIENT', refId: 'ing-lamb-ribs', grams: 240 },
+    { id: 'rl-init-3', refKind: 'INGREDIENT', refId: 'ing-beef-liver', grams: 100 },
+    { id: 'rl-init-4', refKind: 'INGREDIENT', refId: 'ing-blueberries', grams: 60 },
+  ]);
+  const [lineIngId, setLineIngId] = useState('ing-beef-kidney');
+  const [lineGrams, setLineGrams] = useState('100');
+  const [batchRecipeId, setBatchRecipeId] = useState('');
+  const [batchYieldGrams, setBatchYieldGrams] = useState('1750');
+  const [batchPortions, setBatchPortions] = useState('5');
+  const [batchFeedback, setBatchFeedback] = useState<string | null>(null);
+
+  const ingredients = useLiveQuery(() => db.ingredients.toArray(), [db]) ?? [];
+  const locations =
+    useLiveQuery(
+      async () =>
+        activeHouseholdId
+          ? await db.storageLocations.where('householdId').equals(activeHouseholdId).toArray()
+          : [],
+      [db, activeHouseholdId],
+    ) ?? [];
+  const rawLots =
+    useLiveQuery(
+      async () =>
+        activeHouseholdId
+          ? await db.stockLots
+              .where('householdId')
+              .equals(activeHouseholdId)
+              .filter((l) => l.remainingGrams > 0)
+              .toArray()
+          : [],
+      [db, activeHouseholdId],
+    ) ?? [];
+  const householdRecipes =
+    useLiveQuery(
+      async () =>
+        activeHouseholdId
+          ? await db.recipes
+              .filter((r) => r.householdId === activeHouseholdId || r.isPublicCommunity)
+              .toArray()
+          : [],
+      [db, activeHouseholdId],
+    ) ?? [];
+
+  const combinedDailyGrams = useMemo(
+    () => dogs.reduce((sum, dog) => sum + calculateDogNutritionalNeeds(dog).dailyFoodGrams, 0),
+    [dogs],
+  );
+
+  const alerts = useMemo(
+    () => evaluateStockAlerts(rawLots, combinedDailyGrams),
+    [rawLots, combinedDailyGrams],
+  );
+
+  const sortedFilteredLots = useMemo(() => {
+    const sorted = sortLotsFefo(rawLots);
+    return locationFilter === 'ALL'
+      ? sorted
+      : sorted.filter((l) => l.locationType === locationFilter);
+  }, [rawLots, locationFilter]);
+
+  if (!activeHouseholdId || !currentUser) {
+    return null;
+  }
+
+  const handleAddStock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const ing = ingredients.find((i) => i.id === stockIngredientId);
+    const loc = locations.find((l) => l.locationType === stockLocType) ?? locations[0];
+    if (!ing || !loc) return;
+
+    await repo.addStockLot(currentUser.id, {
+      householdId: activeHouseholdId,
+      storageLocationId: loc.id,
+      locationType: loc.locationType,
+      refKind: 'INGREDIENT',
+      refId: ing.id,
+      label: locale === 'cs' ? ing.nameCs : ing.nameEn,
+      batchCode: stockBatchCode.trim() || 'S-01',
+      initialGrams: Math.max(1, Number(stockGrams) || 500),
+      initialPortions: Math.max(1, Number(stockPortions) || 1),
+      preparedAt: new Date().toISOString(),
+      expiresAt: `${stockExpires}T23:59:59Z`,
+    });
+  };
+
+  const handleSaveRecipe = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!recipeName.trim() || recipeLines.length === 0) return;
+    const rawSum = recipeLines.reduce((sum, l) => sum + l.grams, 0);
+    const created = await repo.createRecipe(currentUser.id, {
+      householdId: activeHouseholdId,
+      name: recipeName,
+      description: recipeDesc,
+      lines: recipeLines,
+      yieldGrams: rawSum,
+      defaultPortions: Math.max(1, Number(batchPortions) || 4),
+    });
+    setBatchRecipeId(created.recipe.id);
+    setBatchYieldGrams(String(rawSum));
+    setRecipeName('');
+    setRecipeDesc('');
+    setBatchFeedback(`Recept "${created.recipe.name}" uložen (verze 1).`);
+  };
+
+  const handleProduceBatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const selectedId = batchRecipeId || householdRecipes[0]?.id;
+    const loc = locations.find((l) => l.locationType === 'FREEZER') ?? locations[0];
+    if (!selectedId || !loc) return;
+
+    const produced = await repo.produceRecipeBatch(currentUser.id, {
+      householdId: activeHouseholdId,
+      recipeId: selectedId,
+      storageLocationId: loc.id,
+      locationType: loc.locationType,
+      actualYieldGrams: Math.max(1, Number(batchYieldGrams) || 1000),
+      portionCount: Math.max(1, Number(batchPortions) || 4),
+      batchCode: `D-${new Date().toISOString().slice(5, 10)}`,
+      preparedAt: new Date().toISOString(),
+      expiresAt: `${stockExpires}T23:59:59Z`,
+    });
+    setBatchFeedback(
+      `Šarže uložena do skladu (${produced.lot.initialPortions} porcí po ${produced.gramsPerPortion} g).`,
+    );
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Expiry & Low Stock Notification Banners */}
+      {(alerts.expiringSoonLots.length > 0 || alerts.isLowStock) && (
+        <div className="space-y-2">
+          {alerts.expiringSoonLots.length > 0 && (
+            <div
+              role="status"
+              className="flex items-center gap-2 rounded-lg p-3 text-sm font-medium"
+              style={{
+                backgroundColor: 'var(--safety-verify-bg)',
+                color: 'var(--safety-verify-fg)',
+              }}
+            >
+              <AlertTriangle size={17} aria-hidden="true" />
+              <span>{t('stock.expiringAlert', { count: alerts.expiringSoonLots.length })}</span>
+            </div>
+          )}
+          {alerts.isLowStock && (
+            <div
+              role="status"
+              className="flex items-center gap-2 rounded-lg border p-3 text-sm font-medium"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--safety-verify-bg)',
+              }}
+            >
+              <Snowflake size={17} aria-hidden="true" />
+              <span>{t('stock.lowStockAlert', { days: alerts.daysOfStockRemaining })}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Stock Overview + Quick Stock Entry */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <section className="aura-card p-5 lg:col-span-2">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h1 className="m-0 text-2xl font-bold">{t('stock.title')}</h1>
+            <div className="flex gap-1.5" role="group" aria-label="Filtr umístění skladu">
+              {(['ALL', 'FREEZER', 'FRIDGE', 'PANTRY'] as const).map((loc) => (
+                <button
+                  key={loc}
+                  type="button"
+                  onClick={() => setLocationFilter(loc)}
+                  className={locationFilter === loc ? 'aura-btn-primary text-xs' : 'aura-btn-secondary text-xs'}
+                >
+                  {loc === 'ALL' ? t('stock.allLocations') : t(`stock.${loc}`)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {sortedFilteredLots.length === 0 ? (
+            <p className="m-0 text-sm" style={{ color: 'var(--text-muted)' }}>
+              {t('stock.noStock')}
+            </p>
+          ) : (
+            <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+              {sortedFilteredLots.map((lot) => (
+                <div key={lot.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                  <div>
+                    <div className="font-semibold text-sm">{lot.label}</div>
+                    <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                      {t(`stock.${lot.locationType}`)} | {t('stock.batchCodeLabel')}: {lot.batchCode} |{' '}
+                      {t('stock.expiresAtLabel')}: {lot.expiresAt.slice(0, 10)}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="font-display tabular-nums text-base font-bold">
+                      {lot.remainingGrams} g
+                    </div>
+                    <div className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                      {lot.remainingPortions} / {lot.initialPortions} porcí
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="aura-card p-5">
+          <h2 className="m-0 mb-3 text-lg font-bold">{t('stock.addStockTitle')}</h2>
+          <form onSubmit={handleAddStock} className="space-y-3">
+            <SearchableSelect
+              id="stock-ing"
+              label="Surovina"
+              options={ingredients.map((i) => ({
+                id: i.id,
+                label: locale === 'cs' ? i.nameCs : i.nameEn,
+              }))}
+              value={stockIngredientId}
+              onChange={setStockIngredientId}
+            />
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label htmlFor="stock-loc" className="text-xs font-medium">
+                  Sklad
+                </label>
+                <select
+                  id="stock-loc"
+                  value={stockLocType}
+                  onChange={(e) => setStockLocType(e.target.value as StorageLocationType)}
+                  className="aura-input"
+                >
+                  <option value="FREEZER">{t('stock.FREEZER')}</option>
+                  <option value="FRIDGE">{t('stock.FRIDGE')}</option>
+                  <option value="PANTRY">{t('stock.PANTRY')}</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="stock-batch" className="text-xs font-medium">
+                  {t('stock.batchCodeLabel')}
+                </label>
+                <input
+                  id="stock-batch"
+                  type="text"
+                  value={stockBatchCode}
+                  onChange={(e) => setStockBatchCode(e.target.value)}
+                  className="aura-input"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label htmlFor="stock-grams" className="text-xs font-medium">
+                  {t('stock.totalGramsLabel')}
+                </label>
+                <input
+                  id="stock-grams"
+                  type="number"
+                  min={1}
+                  value={stockGrams}
+                  onChange={(e) => setStockGrams(e.target.value)}
+                  className="aura-input tabular-nums"
+                />
+              </div>
+              <div>
+                <label htmlFor="stock-portions" className="text-xs font-medium">
+                  {t('stock.portionsLabel')}
+                </label>
+                <input
+                  id="stock-portions"
+                  type="number"
+                  min={1}
+                  value={stockPortions}
+                  onChange={(e) => setStockPortions(e.target.value)}
+                  className="aura-input tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="stock-exp" className="text-xs font-medium">
+                {t('stock.expiresAtLabel')}
+              </label>
+              <input
+                id="stock-exp"
+                type="date"
+                value={stockExpires}
+                onChange={(e) => setStockExpires(e.target.value)}
+                className="aura-input"
+              />
+            </div>
+
+            <button type="submit" className="aura-btn-primary w-full">
+              <PackagePlus size={17} aria-hidden="true" />
+              <span>{t('stock.addStockTitle')}</span>
+            </button>
+          </form>
+        </section>
+      </div>
+
+      {/* Recipes & Freezer Batch Production */}
+      <section className="aura-card p-5">
+        <h2 className="m-0 mb-4 inline-flex items-center gap-2 text-lg font-bold">
+          <ChefHat size={19} aria-hidden="true" />
+          <span>{t('stock.recipesTitle')}</span>
+        </h2>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <form onSubmit={handleSaveRecipe} className="space-y-3">
+            <div>
+              <label htmlFor="rec-name" className="text-sm font-medium">
+                {t('stock.recipeNameLabel')}
+              </label>
+              <input
+                id="rec-name"
+                type="text"
+                required
+                value={recipeName}
+                onChange={(e) => setRecipeName(e.target.value)}
+                className="aura-input"
+                placeholder="Např. Hovězí směs na týden"
+              />
+            </div>
+            <div>
+              <label htmlFor="rec-desc" className="text-sm font-medium">
+                Popis receptu
+              </label>
+              <input
+                id="rec-desc"
+                type="text"
+                value={recipeDesc}
+                onChange={(e) => setRecipeDesc(e.target.value)}
+                className="aura-input"
+                placeholder="Bez kuřecího, s borůvkami"
+              />
+            </div>
+
+            <div className="rounded-lg border p-3" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div className="mb-2 text-xs font-semibold">Složky receptu ({recipeLines.reduce((s, l) => s + l.grams, 0)} g)</div>
+              <ul className="m-0 mb-3 list-none space-y-1 p-0 text-xs">
+                {recipeLines.map((line) => {
+                  const ing = ingredients.find((i) => i.id === line.refId);
+                  return (
+                    <li key={line.id} className="flex items-center justify-between">
+                      <span>{ing ? (locale === 'cs' ? ing.nameCs : ing.nameEn) : line.refId}</span>
+                      <span className="font-display tabular-nums font-semibold">{line.grams} g</span>
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="grid grid-cols-3 gap-2">
+                <select
+                  aria-label="Přidat surovinu do receptu"
+                  value={lineIngId}
+                  onChange={(e) => setLineIngId(e.target.value)}
+                  className="aura-input col-span-2 text-xs"
+                >
+                  {ingredients.map((i) => (
+                    <option key={i.id} value={i.id}>
+                      {locale === 'cs' ? i.nameCs : i.nameEn}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  min={1}
+                  value={lineGrams}
+                  onChange={(e) => setLineGrams(e.target.value)}
+                  aria-label="Gramáž složky"
+                  className="aura-input text-xs tabular-nums"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setRecipeLines((prev) => [
+                    ...prev,
+                    {
+                      id: `rl-${Date.now()}`,
+                      refKind: 'INGREDIENT',
+                      refId: lineIngId,
+                      grams: Math.max(1, Number(lineGrams) || 50),
+                    },
+                  ])
+                }
+                className="aura-btn-secondary mt-2 w-full text-xs"
+              >
+                + Přidat složku do receptu
+              </button>
+            </div>
+
+            <button type="submit" className="aura-btn-secondary w-full">
+              {t('stock.createRecipeCta')}
+            </button>
+          </form>
+
+          <form onSubmit={handleProduceBatch} className="space-y-3">
+            <div>
+              <label htmlFor="batch-recipe" className="text-sm font-medium">
+                Vyberte recept pro výrobu šarže
+              </label>
+              <select
+                id="batch-recipe"
+                value={batchRecipeId || householdRecipes[0]?.id || ''}
+                onChange={(e) => setBatchRecipeId(e.target.value)}
+                className="aura-input"
+              >
+                {householdRecipes.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label htmlFor="batch-yield" className="text-xs font-medium">
+                  {t('stock.actualYieldLabel')}
+                </label>
+                <input
+                  id="batch-yield"
+                  type="number"
+                  min={1}
+                  value={batchYieldGrams}
+                  onChange={(e) => setBatchYieldGrams(e.target.value)}
+                  className="aura-input tabular-nums"
+                />
+              </div>
+              <div>
+                <label htmlFor="batch-portions" className="text-xs font-medium">
+                  {t('stock.portionsLabel')}
+                </label>
+                <input
+                  id="batch-portions"
+                  type="number"
+                  min={1}
+                  value={batchPortions}
+                  onChange={(e) => setBatchPortions(e.target.value)}
+                  className="aura-input tabular-nums"
+                />
+              </div>
+            </div>
+
+            <button type="submit" className="aura-btn-primary w-full">
+              {t('stock.produceBatchCta')}
+            </button>
+
+            {batchFeedback && (
+              <p className="m-0 text-sm font-medium" style={{ color: 'var(--aura-phthalo)' }}>
+                {batchFeedback}
+              </p>
+            )}
+          </form>
+        </div>
+      </section>
+    </div>
+  );
+}

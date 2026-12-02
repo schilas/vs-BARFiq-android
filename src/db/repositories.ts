@@ -1,0 +1,1463 @@
+// We handle all offline-first reads and writes through atomic Dexie transactions with strict safety and consent gates.
+import { DOG_BREEDS } from '../data/breeds';
+import {
+  SEED_CATALOG_ITEMS,
+  SEED_COMMUNITY_RECIPES,
+  SEED_COMMUNITY_RECIPE_VERSIONS,
+  SEED_COMPOSITION_VERSIONS,
+  SEED_INGREDIENTS,
+  createNutrientProfile,
+} from '../data/catalogSeed';
+import { ALL_NUTRIENT_KEYS } from '../data/nutrients';
+import { calculateDogNutritionalNeeds } from '../domain/dogNeeds';
+import {
+  checkEligibility,
+  evaluatePlansAfterRestrictionChange,
+  type EligibilityCatalogContext,
+} from '../domain/eligibilityEngine';
+import {
+  generateShoppingListFromPlan,
+  generateWeeklyPlan,
+  optimizeMealPlan,
+} from '../domain/mealPlanner';
+import { aggregateMealNutrients } from '../domain/nutritionEngine';
+import { calculateBatchPortions, createNextRecipeVersion } from '../domain/recipeBatching';
+import {
+  COMMUNITY_VERIFICATION_THRESHOLD,
+  ELIGIBILITY_ENGINE_VERSION,
+  LEGAL_CONSENT_VERSION,
+  type AppUser,
+  type CatalogItem,
+  type CatalogItemType,
+  type CompositionReport,
+  type Dog,
+  type DogProfileVersion,
+  type DogRestriction,
+  type EligibilityStatus,
+  type FeedingEvent,
+  type FeedingEventItem,
+  type FeedingSnapshot,
+  type FunctionalTagKey,
+  type HealthEvent,
+  type HealthEventType,
+  type Household,
+  type HouseholdInvitation,
+  type HouseholdMember,
+  type HouseholdRole,
+  type LocaleCode,
+  type MealPlan,
+  type MuscleConditionScore,
+  type NutrientKey,
+  type NutrientProfilePer100g,
+  type PlannedMeal,
+  type ProductCompositionLine,
+  type ProductCompositionVersion,
+  type Recipe,
+  type RecipeLine,
+  type RecipeVersion,
+  type ShoppingItem,
+  type ShoppingList,
+  type StockLot,
+  type StorageLocation,
+  type StorageLocationType,
+  type UserLegalConsent,
+  type WeightRecord,
+} from '../types/domain';
+import { barfiqDb, type BarfiqDatabase } from './barfiqDb';
+
+function makeId(prefix: string): string {
+  const randomPart =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}-${randomPart}`;
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+export interface CreateDogInput {
+  householdId: string;
+  name: string;
+  breedId: string;
+  sex: Dog['sex'];
+  birthDate: string;
+  isNeutered: boolean;
+  photoDataUrl?: string | null;
+  photoStoragePath?: string | null;
+  currentWeightKg: number;
+  targetWeightKg: number;
+  lifeStage: Dog['lifeStage'];
+  activityLevel: Dog['activityLevel'];
+  bcs: number;
+  mcs: MuscleConditionScore;
+  mealsPerDay: number;
+}
+
+export interface SubmitCommunityProductInput {
+  brand: string;
+  nameCs: string;
+  nameEn: string;
+  itemType: CatalogItemType;
+  isCompositionComplete: boolean;
+  lines: ProductCompositionLine[];
+  nutrientsPer100g: Partial<NutrientProfilePer100g>;
+  functionalTags: FunctionalTagKey[];
+  labelPhotoDataUrl: string | null;
+  labelPhotoStoragePath: string | null;
+}
+
+export interface LogFeedingInput {
+  householdId: string;
+  dogId: string;
+  clientOperationId?: string;
+  fedAt: string;
+  items: FeedingEventItem[];
+  notes: string;
+  hadSafetyOverride: boolean;
+}
+
+export class BarfiqRepository {
+  private readonly db: BarfiqDatabase;
+
+  constructor(database: BarfiqDatabase = barfiqDb) {
+    this.db = database;
+  }
+
+  // We stock the local offline shelves once with breeds, USDA ingredients, commercial examples, and community recipes.
+  async ensureReferenceDataSeeded(): Promise<void> {
+    const breedCount = await this.db.dogBreeds.count();
+    if (breedCount === 0) {
+      await this.db.dogBreeds.bulkPut(DOG_BREEDS);
+    }
+
+    const ingCount = await this.db.ingredients.count();
+    if (ingCount === 0) {
+      await this.db.ingredients.bulkPut(SEED_INGREDIENTS);
+    }
+
+    const catCount = await this.db.catalogItems.count();
+    if (catCount === 0) {
+      await this.db.catalogItems.bulkPut(SEED_CATALOG_ITEMS);
+      await this.db.productCompositionVersions.bulkPut(SEED_COMPOSITION_VERSIONS);
+    }
+
+    const recCount = await this.db.recipes.count();
+    if (recCount === 0) {
+      await this.db.recipes.bulkPut(SEED_COMMUNITY_RECIPES);
+      await this.db.recipeVersions.bulkPut(SEED_COMMUNITY_RECIPE_VERSIONS);
+    }
+  }
+
+  // We record an offline mutation in the outbound sync tray using an idempotency key so duplicates never stack up.
+  private async enqueueSync(
+    entityTable: string,
+    entityId: string,
+    operation: 'UPSERT' | 'DELETE' | 'FEEDING_WITH_STOCK',
+    payload: unknown,
+    idempotencyKey?: string,
+  ): Promise<void> {
+    const key = idempotencyKey ?? `${entityTable}:${entityId}:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`;
+    const existing = await this.db.syncQueue.where('idempotencyKey').equals(key).first();
+    if (existing) {
+      return;
+    }
+    await this.db.syncQueue.add({
+      id: makeId('sq'),
+      idempotencyKey: key,
+      entityTable,
+      entityId,
+      operation,
+      payloadJson: JSON.stringify(payload),
+      createdAt: nowIso(),
+      attempts: 0,
+      lastError: null,
+    });
+  }
+
+  // ============================================================================
+  // AUTH, LEGAL CONSENT & HOUSEHOLDS
+  // ============================================================================
+
+  async registerLocalUser(
+    email: string,
+    displayName: string,
+    isSystemAdmin: boolean = false,
+  ): Promise<AppUser> {
+    const normalizedEmail = email.trim().toLowerCase();
+    const existing = await this.db.users.where('email').equals(normalizedEmail).first();
+    if (existing) {
+      return existing;
+    }
+
+    const user: AppUser = {
+      id: makeId('usr'),
+      email: normalizedEmail,
+      displayName: displayName.trim() || normalizedEmail.split('@')[0],
+      isSystemAdmin,
+      authMode: 'local',
+      createdAt: nowIso(),
+    };
+    await this.db.users.add(user);
+    return user;
+  }
+
+  async upsertExternalUser(user: AppUser): Promise<AppUser> {
+    await this.db.users.put(user);
+    return user;
+  }
+
+  async hasAcceptedCurrentConsent(userId: string): Promise<boolean> {
+    const consent = await this.db.userLegalConsents
+      .where('[userId+consentVersion]')
+      .equals([userId, LEGAL_CONSENT_VERSION])
+      .first();
+    return Boolean(consent);
+  }
+
+  async getLatestConsent(userId: string): Promise<UserLegalConsent | null> {
+    const list = await this.db.userLegalConsents.where('userId').equals(userId).toArray();
+    if (list.length === 0) {
+      return null;
+    }
+    return list.sort((a, b) => b.acceptedAt.localeCompare(a.acceptedAt))[0];
+  }
+
+  async requireLegalConsent(userId: string): Promise<void> {
+    const ok = await this.hasAcceptedCurrentConsent(userId);
+    if (!ok) {
+      throw new Error('CONSENT_REQUIRED: Potvrďte nejprve souhlas s vyloučením právní odpovědnosti.');
+    }
+  }
+
+  async acceptLegalConsent(userId: string, locale: LocaleCode = 'cs'): Promise<UserLegalConsent> {
+    const existing = await this.db.userLegalConsents
+      .where('[userId+consentVersion]')
+      .equals([userId, LEGAL_CONSENT_VERSION])
+      .first();
+    if (existing) {
+      return existing;
+    }
+
+    const consent: UserLegalConsent = {
+      id: makeId('consent'),
+      userId,
+      consentVersion: LEGAL_CONSENT_VERSION,
+      consentTextHash: `sha256-barfiq-waiver-${LEGAL_CONSENT_VERSION}-${locale}`,
+      acceptedAt: nowIso(),
+      locale,
+      syncStatus: 'PENDING_UPLOAD',
+    };
+
+    await this.db.transaction('rw', [this.db.userLegalConsents, this.db.syncQueue], async () => {
+      await this.db.userLegalConsents.add(consent);
+      await this.enqueueSync('user_legal_consents', consent.id, 'UPSERT', consent, `consent:${userId}:${LEGAL_CONSENT_VERSION}`);
+    });
+
+    return consent;
+  }
+
+  async createHousehold(owner: AppUser, name: string): Promise<Household> {
+    const ts = nowIso();
+    const household: Household = {
+      id: makeId('hh'),
+      name: name.trim() || 'Moje domácnost',
+      createdByUserId: owner.id,
+      createdAt: ts,
+      updatedAt: ts,
+      version: 1,
+      syncStatus: 'PENDING_UPLOAD',
+    };
+
+    const ownerMember: HouseholdMember = {
+      id: makeId('hm'),
+      householdId: household.id,
+      userId: owner.id,
+      userEmail: owner.email,
+      displayName: owner.displayName,
+      role: 'OWNER',
+      joinedAt: ts,
+      syncStatus: 'PENDING_UPLOAD',
+    };
+
+    // Every new household starts with Freezer, Fridge, and Pantry locations ready immediately.
+    const defaultLocations: StorageLocation[] = [
+      { id: makeId('loc'), householdId: household.id, name: 'Mrazák', locationType: 'FREEZER', syncStatus: 'PENDING_UPLOAD' },
+      { id: makeId('loc'), householdId: household.id, name: 'Lednice', locationType: 'FRIDGE', syncStatus: 'PENDING_UPLOAD' },
+      { id: makeId('loc'), householdId: household.id, name: 'Spíž', locationType: 'PANTRY', syncStatus: 'PENDING_UPLOAD' },
+    ];
+
+    await this.db.transaction(
+      'rw',
+      [this.db.households, this.db.householdMembers, this.db.storageLocations, this.db.syncQueue],
+      async () => {
+        await this.db.households.add(household);
+        await this.db.householdMembers.add(ownerMember);
+        await this.db.storageLocations.bulkAdd(defaultLocations);
+        await this.enqueueSync('households', household.id, 'UPSERT', household);
+      },
+    );
+
+    return household;
+  }
+
+  async getUserHouseholds(userId: string): Promise<Array<{ household: Household; role: HouseholdRole }>> {
+    const memberships = await this.db.householdMembers.where('userId').equals(userId).toArray();
+    const results: Array<{ household: Household; role: HouseholdRole }> = [];
+    for (const m of memberships) {
+      const hh = await this.db.households.get(m.householdId);
+      if (hh) {
+        results.push({ household: hh, role: m.role });
+      }
+    }
+    return results;
+  }
+
+  async requireHouseholdRole(
+    householdId: string,
+    userId: string,
+    allowedRoles: HouseholdRole[],
+  ): Promise<HouseholdMember> {
+    const member = await this.db.householdMembers
+      .where('[householdId+userId]')
+      .equals([householdId, userId])
+      .first();
+    if (!member || !allowedRoles.includes(member.role)) {
+      throw new Error('FORBIDDEN_ROLE: Nedostatečná oprávnění v domácnosti.');
+    }
+    return member;
+  }
+
+  async createInvitation(
+    householdId: string,
+    actorUserId: string,
+    invitedEmail: string,
+    role: Exclude<HouseholdRole, 'OWNER'>,
+  ): Promise<HouseholdInvitation> {
+    await this.requireHouseholdRole(householdId, actorUserId, ['OWNER', 'ADMIN']);
+
+    const invitation: HouseholdInvitation = {
+      id: makeId('inv'),
+      householdId,
+      invitedEmail: invitedEmail.trim().toLowerCase(),
+      role,
+      inviteCode: `BARF-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
+      status: 'PENDING',
+      createdByUserId: actorUserId,
+      createdAt: nowIso(),
+      syncStatus: 'PENDING_UPLOAD',
+    };
+    await this.db.invitations.add(invitation);
+    await this.enqueueSync('invitations', invitation.id, 'UPSERT', invitation);
+    return invitation;
+  }
+
+  async acceptInvitation(inviteCode: string, user: AppUser): Promise<HouseholdMember> {
+    const invite = await this.db.invitations.where('inviteCode').equals(inviteCode.trim().toUpperCase()).first();
+    if (!invite || invite.status !== 'PENDING') {
+      throw new Error('Neplatný nebo již použitý zvací kód.');
+    }
+
+    const existing = await this.db.householdMembers
+      .where('[householdId+userId]')
+      .equals([invite.householdId, user.id])
+      .first();
+    if (existing) {
+      return existing;
+    }
+
+    const member: HouseholdMember = {
+      id: makeId('hm'),
+      householdId: invite.householdId,
+      userId: user.id,
+      userEmail: user.email,
+      displayName: user.displayName,
+      role: invite.role,
+      joinedAt: nowIso(),
+      syncStatus: 'PENDING_UPLOAD',
+    };
+
+    await this.db.transaction('rw', [this.db.invitations, this.db.householdMembers], async () => {
+      await this.db.invitations.update(invite.id, { status: 'ACCEPTED' });
+      await this.db.householdMembers.add(member);
+    });
+
+    return member;
+  }
+
+  async updateMemberRole(
+    householdId: string,
+    actorUserId: string,
+    targetMemberId: string,
+    nextRole: HouseholdRole,
+  ): Promise<void> {
+    await this.requireHouseholdRole(householdId, actorUserId, ['OWNER']);
+    await this.db.householdMembers.update(targetMemberId, {
+      role: nextRole,
+      syncStatus: 'PENDING_UPLOAD',
+    });
+  }
+
+  // ============================================================================
+  // CATALOG CONTEXT, DOGS, PROFILE VERSIONS & RESTRICTIONS
+  // ============================================================================
+
+  async buildEligibilityContext(householdId: string): Promise<EligibilityCatalogContext> {
+    const [ingredients, catalogItems, compVersions, recipeVersions, stockLots] = await Promise.all([
+      this.db.ingredients.toArray(),
+      this.db.catalogItems.toArray(),
+      this.db.productCompositionVersions.toArray(),
+      this.db.recipeVersions.toArray(),
+      this.db.stockLots.where('householdId').equals(householdId).toArray(),
+    ]);
+
+    return {
+      ingredientsById: Object.fromEntries(ingredients.map((i) => [i.id, i])),
+      catalogItemsById: Object.fromEntries(catalogItems.map((c) => [c.id, c])),
+      compositionVersionsById: Object.fromEntries(compVersions.map((v) => [v.id, v])),
+      recipeVersionsById: Object.fromEntries(recipeVersions.map((v) => [v.id, v])),
+      stockLotsById: Object.fromEntries(stockLots.map((l) => [l.id, l])),
+    };
+  }
+
+  async createDog(actorUserId: string, input: CreateDogInput): Promise<Dog> {
+    await this.requireLegalConsent(actorUserId);
+    await this.requireHouseholdRole(input.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const ts = nowIso();
+    const dog: Dog = {
+      id: makeId('dog'),
+      householdId: input.householdId,
+      name: input.name.trim(),
+      breedId: input.breedId,
+      sex: input.sex,
+      birthDate: input.birthDate,
+      isNeutered: input.isNeutered,
+      photoDataUrl: input.photoDataUrl ?? null,
+      photoStoragePath: input.photoStoragePath ?? null,
+      currentWeightKg: input.currentWeightKg,
+      targetWeightKg: input.targetWeightKg,
+      lifeStage: input.lifeStage,
+      activityLevel: input.activityLevel,
+      bcs: input.bcs,
+      mcs: input.mcs,
+      mealsPerDay: Math.max(1, input.mealsPerDay || 2),
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+      version: 1,
+      syncStatus: 'PENDING_UPLOAD',
+    };
+
+    const needs = calculateDogNutritionalNeeds(dog, ts.slice(0, 10));
+    const v1: DogProfileVersion = {
+      id: makeId('dpv'),
+      dogId: dog.id,
+      householdId: dog.householdId,
+      versionNumber: 1,
+      weightKg: dog.currentWeightKg,
+      targetWeightKg: dog.targetWeightKg,
+      lifeStage: dog.lifeStage,
+      activityLevel: dog.activityLevel,
+      bcs: dog.bcs,
+      mcs: dog.mcs,
+      isNeutered: dog.isNeutered,
+      calculatedMerKcal: needs.merKcal,
+      calculatedDailyGrams: needs.dailyFoodGrams,
+      recordedAt: ts,
+      syncStatus: 'PENDING_UPLOAD',
+    };
+
+    const initialWeight: WeightRecord = {
+      id: makeId('wt'),
+      householdId: dog.householdId,
+      dogId: dog.id,
+      recordedAt: ts,
+      weightKg: dog.currentWeightKg,
+      bcs: dog.bcs,
+      mcs: dog.mcs,
+      notes: 'Výchozí profil psa',
+      syncStatus: 'PENDING_UPLOAD',
+    };
+
+    await this.db.transaction(
+      'rw',
+      [this.db.dogs, this.db.dogProfileVersions, this.db.weightRecords, this.db.syncQueue],
+      async () => {
+        await this.db.dogs.add(dog);
+        await this.db.dogProfileVersions.add(v1);
+        await this.db.weightRecords.add(initialWeight);
+        await this.enqueueSync('dogs', dog.id, 'UPSERT', dog);
+      },
+    );
+
+    return dog;
+  }
+
+  async updateDog(
+    actorUserId: string,
+    dogId: string,
+    patch: Partial<Omit<Dog, 'id' | 'householdId' | 'createdAt'>>,
+  ): Promise<Dog> {
+    await this.requireLegalConsent(actorUserId);
+    const existing = await this.db.dogs.get(dogId);
+    if (!existing) {
+      throw new Error('Pes nebyl nalezen.');
+    }
+    await this.requireHouseholdRole(existing.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const ts = nowIso();
+    const updated: Dog = {
+      ...existing,
+      ...patch,
+      version: existing.version + 1,
+      updatedAt: ts,
+      syncStatus: 'PENDING_UPLOAD',
+    };
+
+    const needs = calculateDogNutritionalNeeds(updated, ts.slice(0, 10));
+    const versionCount = await this.db.dogProfileVersions.where('dogId').equals(dogId).count();
+    const nextVersion: DogProfileVersion = {
+      id: makeId('dpv'),
+      dogId,
+      householdId: updated.householdId,
+      versionNumber: versionCount + 1,
+      weightKg: updated.currentWeightKg,
+      targetWeightKg: updated.targetWeightKg,
+      lifeStage: updated.lifeStage,
+      activityLevel: updated.activityLevel,
+      bcs: updated.bcs,
+      mcs: updated.mcs,
+      isNeutered: updated.isNeutered,
+      calculatedMerKcal: needs.merKcal,
+      calculatedDailyGrams: needs.dailyFoodGrams,
+      recordedAt: ts,
+      syncStatus: 'PENDING_UPLOAD',
+    };
+
+    await this.db.transaction(
+      'rw',
+      [this.db.dogs, this.db.dogProfileVersions, this.db.syncQueue],
+      async () => {
+        await this.db.dogs.put(updated);
+        await this.db.dogProfileVersions.add(nextVersion);
+        await this.enqueueSync('dogs', updated.id, 'UPSERT', updated);
+      },
+    );
+
+    return updated;
+  }
+
+  // Whenever an allergy or intolerance is added or removed, we immediately flag affected future meal plans for review.
+  private async reevaluateDogFuturePlans(householdId: string, dogId: string): Promise<string[]> {
+    const [restrictions, plans, meals, ctx] = await Promise.all([
+      this.db.dogRestrictions.where('dogId').equals(dogId).toArray(),
+      this.db.mealPlans.where('dogId').equals(dogId).toArray(),
+      this.db.plannedMeals.where('dogId').equals(dogId).toArray(),
+      this.buildEligibilityContext(householdId),
+    ]);
+
+    const todayIso = nowIso().slice(0, 10);
+    const result = evaluatePlansAfterRestrictionChange(plans, meals, restrictions, ctx, todayIso);
+
+    await this.db.transaction('rw', [this.db.mealPlans, this.db.plannedMeals], async () => {
+      for (const planId of result.flaggedPlanIds) {
+        await this.db.mealPlans.update(planId, {
+          status: 'NEEDS_REVIEW',
+          reviewReason: 'Změna alergií nebo omezení psa vyžaduje revizi jídelníčku.',
+          updatedAt: nowIso(),
+          syncStatus: 'PENDING_UPLOAD',
+        });
+      }
+      for (const mealId of result.flaggedMealIds) {
+        await this.db.plannedMeals.update(mealId, {
+          needsReview: true,
+          reviewReason: result.reasonsByMealId[mealId] ?? 'Konflikt s omezením psa',
+        });
+      }
+    });
+
+    return result.flaggedPlanIds;
+  }
+
+  async addDogRestriction(
+    actorUserId: string,
+    input: Omit<DogRestriction, 'id' | 'createdAt' | 'updatedAt' | 'syncStatus'>,
+  ): Promise<{ restriction: DogRestriction; flaggedPlanIds: string[] }> {
+    await this.requireLegalConsent(actorUserId);
+    await this.requireHouseholdRole(input.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const ts = nowIso();
+    const restriction: DogRestriction = {
+      ...input,
+      id: makeId('rest'),
+      createdAt: ts,
+      updatedAt: ts,
+      syncStatus: 'PENDING_UPLOAD',
+    };
+
+    await this.db.dogRestrictions.add(restriction);
+    await this.enqueueSync('dog_restrictions', restriction.id, 'UPSERT', restriction);
+    const flaggedPlanIds = await this.reevaluateDogFuturePlans(input.householdId, input.dogId);
+    return { restriction, flaggedPlanIds };
+  }
+
+  async deleteDogRestriction(actorUserId: string, restrictionId: string): Promise<void> {
+    await this.requireLegalConsent(actorUserId);
+    const existing = await this.db.dogRestrictions.get(restrictionId);
+    if (!existing) {
+      return;
+    }
+    await this.requireHouseholdRole(existing.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+    await this.db.dogRestrictions.delete(restrictionId);
+    await this.enqueueSync('dog_restrictions', restrictionId, 'DELETE', { id: restrictionId });
+    await this.reevaluateDogFuturePlans(existing.householdId, existing.dogId);
+  }
+
+  // ============================================================================
+  // STOCK, RECIPES & FREEZER BATCHING
+  // ============================================================================
+
+  async addStockLot(
+    actorUserId: string,
+    input: Omit<
+      StockLot,
+      'id' | 'remainingGrams' | 'remainingPortions' | 'updatedAt' | 'version' | 'syncStatus'
+    >,
+  ): Promise<StockLot> {
+    await this.requireLegalConsent(actorUserId);
+    await this.requireHouseholdRole(input.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const ts = nowIso();
+    const lot: StockLot = {
+      ...input,
+      id: makeId('lot'),
+      remainingGrams: input.initialGrams,
+      remainingPortions: Math.max(1, input.initialPortions),
+      updatedAt: ts,
+      version: 1,
+      syncStatus: 'PENDING_UPLOAD',
+    };
+
+    await this.db.transaction(
+      'rw',
+      [this.db.stockLots, this.db.stockTransactions, this.db.syncQueue],
+      async () => {
+        await this.db.stockLots.add(lot);
+        await this.db.stockTransactions.add({
+          id: makeId('stx'),
+          householdId: lot.householdId,
+          stockLotId: lot.id,
+          idempotencyKey: `add-${lot.id}`,
+          transactionType: 'MANUAL_ADD',
+          deltaGrams: lot.initialGrams,
+          deltaPortions: lot.initialPortions,
+          feedingEventId: null,
+          createdByUserId: actorUserId,
+          createdAt: ts,
+          syncStatus: 'PENDING_UPLOAD',
+        });
+        await this.enqueueSync('stock_lots', lot.id, 'UPSERT', lot);
+      },
+    );
+
+    return lot;
+  }
+
+  async createRecipe(
+    actorUserId: string,
+    input: {
+      householdId: string;
+      name: string;
+      description: string;
+      lines: RecipeLine[];
+      yieldGrams: number;
+      defaultPortions: number;
+      isPublicCommunity?: boolean;
+    },
+  ): Promise<{ recipe: Recipe; version: RecipeVersion }> {
+    await this.requireLegalConsent(actorUserId);
+    await this.requireHouseholdRole(input.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const ts = nowIso();
+    const recipeId = makeId('rec');
+    const versionId = makeId('recv');
+    const rawTotalGrams = input.lines.reduce((sum, l) => sum + Math.max(0, l.grams), 0);
+
+    const version: RecipeVersion = {
+      id: versionId,
+      recipeId,
+      versionNumber: 1,
+      lines: input.lines,
+      rawTotalGrams,
+      yieldGrams: Math.max(1, input.yieldGrams || rawTotalGrams),
+      defaultPortions: Math.max(1, input.defaultPortions || 1),
+      notes: input.description,
+      createdAt: ts,
+      syncStatus: 'PENDING_UPLOAD',
+    };
+
+    const recipe: Recipe = {
+      id: recipeId,
+      householdId: input.householdId,
+      name: input.name.trim(),
+      description: input.description.trim(),
+      activeVersionId: versionId,
+      isPublicCommunity: Boolean(input.isPublicCommunity),
+      createdByUserId: actorUserId,
+      createdAt: ts,
+      updatedAt: ts,
+      syncStatus: 'PENDING_UPLOAD',
+    };
+
+    await this.db.transaction('rw', [this.db.recipes, this.db.recipeVersions, this.db.syncQueue], async () => {
+      await this.db.recipes.add(recipe);
+      await this.db.recipeVersions.add(version);
+      await this.enqueueSync('recipes', recipe.id, 'UPSERT', recipe);
+    });
+
+    return { recipe, version };
+  }
+
+  async updateRecipeLines(
+    actorUserId: string,
+    recipeId: string,
+    lines: RecipeLine[],
+    yieldGrams: number,
+    defaultPortions: number,
+    notes: string,
+  ): Promise<RecipeVersion> {
+    await this.requireLegalConsent(actorUserId);
+    const recipe = await this.db.recipes.get(recipeId);
+    if (!recipe || !recipe.householdId) {
+      throw new Error('Recept nelze upravit.');
+    }
+    await this.requireHouseholdRole(recipe.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+    const prev = await this.db.recipeVersions.get(recipe.activeVersionId);
+    if (!prev) {
+      throw new Error('Předchozí verze receptu chybí.');
+    }
+
+    const ts = nowIso();
+    const next = createNextRecipeVersion(prev, {
+      id: makeId('recv'),
+      lines,
+      yieldGrams,
+      defaultPortions,
+      notes,
+      createdAt: ts,
+    });
+
+    await this.db.transaction('rw', [this.db.recipes, this.db.recipeVersions], async () => {
+      await this.db.recipeVersions.add(next);
+      await this.db.recipes.update(recipe.id, {
+        activeVersionId: next.id,
+        updatedAt: ts,
+        syncStatus: 'PENDING_UPLOAD',
+      });
+    });
+
+    return next;
+  }
+
+  async produceRecipeBatch(
+    actorUserId: string,
+    input: {
+      householdId: string;
+      recipeId: string;
+      storageLocationId: string;
+      locationType: StorageLocationType;
+      actualYieldGrams: number;
+      portionCount: number;
+      batchCode: string;
+      preparedAt: string;
+      expiresAt: string;
+    },
+  ): Promise<{ lot: StockLot; gramsPerPortion: number }> {
+    await this.requireLegalConsent(actorUserId);
+    await this.requireHouseholdRole(input.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const recipe = await this.db.recipes.get(input.recipeId);
+    if (!recipe) {
+      throw new Error('Recept nebyl nalezen.');
+    }
+    const rv = await this.db.recipeVersions.get(recipe.activeVersionId);
+    if (!rv) {
+      throw new Error('Verze receptu nebyla nalezena.');
+    }
+
+    const summary = calculateBatchPortions(
+      rv.rawTotalGrams,
+      input.actualYieldGrams,
+      input.portionCount,
+    );
+
+    const lot = await this.addStockLot(actorUserId, {
+      householdId: input.householdId,
+      storageLocationId: input.storageLocationId,
+      locationType: input.locationType,
+      refKind: 'RECIPE_VERSION',
+      refId: rv.id,
+      label: `${recipe.name} (${summary.portionCount}x ${summary.gramsPerPortion} g)`,
+      batchCode: input.batchCode.trim(),
+      initialGrams: summary.actualYieldGrams,
+      initialPortions: summary.portionCount,
+      preparedAt: input.preparedAt,
+      expiresAt: input.expiresAt,
+    });
+
+    return { lot, gramsPerPortion: summary.gramsPerPortion };
+  }
+
+  async copyCommunityRecipeToHousehold(
+    actorUserId: string,
+    communityRecipeId: string,
+    householdId: string,
+  ): Promise<Recipe> {
+    await this.requireLegalConsent(actorUserId);
+    const source = await this.db.recipes.get(communityRecipeId);
+    if (!source) {
+      throw new Error('Komunitní recept nebyl nalezen.');
+    }
+    const sourceVersion = await this.db.recipeVersions.get(source.activeVersionId);
+    if (!sourceVersion) {
+      throw new Error('Verze komunitního receptu nebyla nalezena.');
+    }
+    const created = await this.createRecipe(actorUserId, {
+      householdId,
+      name: `${source.name} (kopie)`,
+      description: source.description,
+      lines: sourceVersion.lines.map((l) => ({ ...l, id: makeId('rl') })),
+      yieldGrams: sourceVersion.yieldGrams,
+      defaultPortions: sourceVersion.defaultPortions,
+      isPublicCommunity: false,
+    });
+    return created.recipe;
+  }
+
+  // ============================================================================
+  // FEEDING LOG, IMMUTABLE SNAPSHOT & IDEMPOTENT STOCK DEDUCTION (DoD #8)
+  // ============================================================================
+
+  async logFeedingEvent(
+    actorUserId: string,
+    input: LogFeedingInput,
+  ): Promise<{ event: FeedingEvent; snapshot: FeedingSnapshot; wasDuplicateReplay: boolean }> {
+    await this.requireLegalConsent(actorUserId);
+    await this.requireHouseholdRole(input.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const clientOpId = input.clientOperationId?.trim() || makeId('op');
+
+    // Idempotency gate: if this offline operation key was already stored, return the original record with ZERO extra stock deduction!
+    const existingEvent = await this.db.feedingEvents
+      .where('clientOperationId')
+      .equals(clientOpId)
+      .first();
+    if (existingEvent) {
+      const existingSnap = await this.db.feedingSnapshots
+        .where('feedingEventId')
+        .equals(existingEvent.id)
+        .first();
+      if (existingSnap) {
+        return { event: existingEvent, snapshot: existingSnap, wasDuplicateReplay: true };
+      }
+    }
+
+    const [restrictions, ctx, latestVersion] = await Promise.all([
+      this.db.dogRestrictions.where('dogId').equals(input.dogId).toArray(),
+      this.buildEligibilityContext(input.householdId),
+      this.db.dogProfileVersions
+        .where('dogId')
+        .equals(input.dogId)
+        .toArray()
+        .then((arr) => arr.sort((a, b) => b.versionNumber - a.versionNumber)[0] ?? null),
+    ]);
+
+    // Determine worst-case eligibility verdict across all fed items at this moment in time.
+    let worstStatus: EligibilityStatus = 'SUITABLE';
+    for (const item of input.items) {
+      const verdict = checkEligibility(item.refKind, item.refId, restrictions, ctx);
+      if (verdict.status === 'FORBIDDEN') {
+        worstStatus = 'FORBIDDEN';
+      } else if (verdict.status === 'CANNOT_VERIFY' && worstStatus !== 'FORBIDDEN') {
+        worstStatus = 'CANNOT_VERIFY';
+      } else if (verdict.status === 'PREFERENCE_ONLY' && worstStatus === 'SUITABLE') {
+        worstStatus = 'PREFERENCE_ONLY';
+      }
+    }
+
+    const nutritionSummary = aggregateMealNutrients(
+      input.items.map((i) => ({ refKind: i.refKind, refId: i.refId, grams: i.grams })),
+      ctx,
+    );
+
+    const nutrientsKnownTotal = {} as Record<NutrientKey, number>;
+    const nutrientsUnknownKeys: NutrientKey[] = [];
+    const nutrientsCompletelyUnknownKeys: NutrientKey[] = [];
+
+    for (const key of ALL_NUTRIENT_KEYS) {
+      const entry = nutritionSummary.nutrients[key];
+      nutrientsKnownTotal[key] = entry.knownTotal;
+      if (entry.hasUnknownSources) {
+        nutrientsUnknownKeys.push(key);
+      }
+      if (entry.isCompletelyUnknown) {
+        nutrientsCompletelyUnknownKeys.push(key);
+      }
+    }
+
+    const ts = nowIso();
+    const event: FeedingEvent = {
+      id: makeId('fe'),
+      householdId: input.householdId,
+      dogId: input.dogId,
+      clientOperationId: clientOpId,
+      fedAt: input.fedAt,
+      items: input.items.map((i) => ({ ...i })),
+      notes: input.notes.trim(),
+      hadSafetyOverride: input.hadSafetyOverride,
+      loggedByUserId: actorUserId,
+      createdAt: ts,
+      syncStatus: 'PENDING_UPLOAD',
+    };
+
+    const snapshot: FeedingSnapshot = {
+      id: makeId('snap'),
+      feedingEventId: event.id,
+      householdId: input.householdId,
+      dogId: input.dogId,
+      dogProfileVersionId: latestVersion?.id ?? null,
+      engineVersion: ELIGIBILITY_ENGINE_VERSION,
+      totalGrams: nutritionSummary.totalGrams,
+      eligibilityStatusAtFeeding: worstStatus,
+      nutrientsKnownTotal,
+      nutrientsUnknownKeys,
+      nutrientsCompletelyUnknownKeys,
+      functionalTagsPresent: nutritionSummary.functionalTags,
+      frozenItems: input.items.map((i) => ({ ...i })),
+      capturedAt: input.fedAt,
+      syncStatus: 'PENDING_UPLOAD',
+    };
+
+    await this.db.transaction(
+      'rw',
+      [
+        this.db.feedingEvents,
+        this.db.feedingSnapshots,
+        this.db.stockLots,
+        this.db.stockTransactions,
+        this.db.syncQueue,
+      ],
+      async () => {
+        await this.db.feedingEvents.add(event);
+        await this.db.feedingSnapshots.add(snapshot);
+
+        // Apply one single idempotent deduction per stocked item inside the same transaction.
+        for (let idx = 0; idx < input.items.length; idx += 1) {
+          const item = input.items[idx];
+          const targetLotId = item.stockLotId ?? (item.refKind === 'STOCK_LOT' ? item.refId : null);
+          if (!targetLotId) {
+            continue;
+          }
+
+          const txKey = `${clientOpId}:lot:${targetLotId}:${idx}`;
+          const existingTx = await this.db.stockTransactions
+            .where('idempotencyKey')
+            .equals(txKey)
+            .first();
+          if (existingTx) {
+            continue;
+          }
+
+          const lot = await this.db.stockLots.get(targetLotId);
+          if (!lot) {
+            continue;
+          }
+
+          const gramsPerPortion = lot.initialGrams / Math.max(1, lot.initialPortions);
+          const portionsUsed = Math.max(1, Math.round(item.grams / Math.max(1, gramsPerPortion)));
+          const nextRemainingGrams = Math.max(0, Math.round((lot.remainingGrams - item.grams) * 10) / 10);
+          const nextRemainingPortions = Math.max(0, lot.remainingPortions - portionsUsed);
+
+          await this.db.stockTransactions.add({
+            id: makeId('stx'),
+            householdId: input.householdId,
+            stockLotId: lot.id,
+            idempotencyKey: txKey,
+            transactionType: 'FEEDING_DEDUCT',
+            deltaGrams: -item.grams,
+            deltaPortions: -portionsUsed,
+            feedingEventId: event.id,
+            createdByUserId: actorUserId,
+            createdAt: ts,
+            syncStatus: 'PENDING_UPLOAD',
+          });
+
+          await this.db.stockLots.update(lot.id, {
+            remainingGrams: nextRemainingGrams,
+            remainingPortions: nextRemainingPortions,
+            version: lot.version + 1,
+            updatedAt: ts,
+            syncStatus: 'PENDING_UPLOAD',
+          });
+
+          await this.enqueueSync(
+            'stock_transactions',
+            lot.id,
+            'FEEDING_WITH_STOCK',
+            {
+              p_household_id: input.householdId,
+              p_stock_lot_id: lot.id,
+              p_idempotency_key: txKey,
+              p_deduct_grams: item.grams,
+              p_deduct_portions: portionsUsed,
+              p_feeding_event_id: event.id,
+              p_user_id: actorUserId,
+            },
+            txKey,
+          );
+        }
+
+        await this.enqueueSync('feeding_events', event.id, 'UPSERT', event, `fe:${clientOpId}`);
+      },
+    );
+
+    return { event, snapshot, wasDuplicateReplay: false };
+  }
+
+  // ============================================================================
+  // MEAL PLANS & SHOPPING LISTS
+  // ============================================================================
+
+  async generateAndSaveWeeklyPlan(
+    actorUserId: string,
+    dogId: string,
+    startDate: string,
+    days: number = 7,
+  ): Promise<{ plan: MealPlan; meals: PlannedMeal[] }> {
+    await this.requireLegalConsent(actorUserId);
+    const dog = await this.db.dogs.get(dogId);
+    if (!dog) {
+      throw new Error('Pes nebyl nalezen.');
+    }
+    await this.requireHouseholdRole(dog.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const [restrictions, stockLots, ctx] = await Promise.all([
+      this.db.dogRestrictions.where('dogId').equals(dogId).toArray(),
+      this.db.stockLots.where('householdId').equals(dog.householdId).toArray(),
+      this.buildEligibilityContext(dog.householdId),
+    ]);
+
+    const targets = calculateDogNutritionalNeeds(dog, startDate);
+    const planId = makeId('plan');
+    const generated = generateWeeklyPlan({
+      dog,
+      targets,
+      restrictions,
+      stockLots,
+      ctx,
+      startDate,
+      days,
+      planId,
+    });
+
+    await this.db.transaction('rw', [this.db.mealPlans, this.db.plannedMeals, this.db.syncQueue], async () => {
+      await this.db.mealPlans.add(generated.plan);
+      await this.db.plannedMeals.bulkAdd(generated.meals);
+      await this.enqueueSync('meal_plans', generated.plan.id, 'UPSERT', generated.plan);
+    });
+
+    return generated;
+  }
+
+  async optimizeExistingPlan(actorUserId: string, mealPlanId: string): Promise<PlannedMeal[]> {
+    await this.requireLegalConsent(actorUserId);
+    const plan = await this.db.mealPlans.get(mealPlanId);
+    if (!plan) {
+      throw new Error('Jídelníček nebyl nalezen.');
+    }
+    const dog = await this.db.dogs.get(plan.dogId);
+    if (!dog) {
+      throw new Error('Pes nebyl nalezen.');
+    }
+    await this.requireHouseholdRole(plan.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const [existingMeals, restrictions, stockLots, ctx] = await Promise.all([
+      this.db.plannedMeals.where('mealPlanId').equals(mealPlanId).toArray(),
+      this.db.dogRestrictions.where('dogId').equals(dog.id).toArray(),
+      this.db.stockLots.where('householdId').equals(plan.householdId).toArray(),
+      this.buildEligibilityContext(plan.householdId),
+    ]);
+
+    const targets = calculateDogNutritionalNeeds(dog, plan.startDate);
+    const optimized = optimizeMealPlan(existingMeals, {
+      dog,
+      targets,
+      restrictions,
+      stockLots,
+      ctx,
+      startDate: plan.startDate,
+      days: 7,
+      planId: plan.id,
+    });
+
+    await this.db.transaction('rw', [this.db.mealPlans, this.db.plannedMeals], async () => {
+      await this.db.plannedMeals.bulkPut(optimized);
+      await this.db.mealPlans.update(plan.id, {
+        mode: 'OPTIMIZE',
+        status: 'ACTIVE',
+        reviewReason: null,
+        version: plan.version + 1,
+        updatedAt: nowIso(),
+        syncStatus: 'PENDING_UPLOAD',
+      });
+    });
+
+    return optimized;
+  }
+
+  async addManualPlannedMeal(
+    actorUserId: string,
+    input: {
+      householdId: string;
+      dogId: string;
+      mealPlanId?: string;
+      plannedDate: string;
+      mealSlot: number;
+      refKind: PlannedMeal['items'][number]['refKind'];
+      refId: string;
+      label: string;
+      grams: number;
+    },
+  ): Promise<{ plan: MealPlan; meal: PlannedMeal }> {
+    await this.requireLegalConsent(actorUserId);
+    await this.requireHouseholdRole(input.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const [restrictions, ctx] = await Promise.all([
+      this.db.dogRestrictions.where('dogId').equals(input.dogId).toArray(),
+      this.buildEligibilityContext(input.householdId),
+    ]);
+    const verdict = checkEligibility(input.refKind, input.refId, restrictions, ctx);
+
+    let plan = input.mealPlanId ? await this.db.mealPlans.get(input.mealPlanId) : undefined;
+    if (!plan) {
+      const ts = nowIso();
+      plan = {
+        id: makeId('plan'),
+        householdId: input.householdId,
+        dogId: input.dogId,
+        title: `Ruční jídelníček (${input.plannedDate})`,
+        startDate: input.plannedDate,
+        endDate: input.plannedDate,
+        mode: 'MANUAL',
+        status: verdict.canAutoPlan ? 'ACTIVE' : 'NEEDS_REVIEW',
+        reviewReason: verdict.canAutoPlan ? null : `Obsahuje položku: ${verdict.status}`,
+        createdAt: ts,
+        updatedAt: ts,
+        version: 1,
+        syncStatus: 'PENDING_UPLOAD',
+      };
+      await this.db.mealPlans.add(plan);
+    }
+
+    const meal: PlannedMeal = {
+      id: makeId('pm'),
+      mealPlanId: plan.id,
+      dogId: input.dogId,
+      plannedDate: input.plannedDate,
+      mealSlot: input.mealSlot,
+      items: [
+        {
+          id: makeId('pmi'),
+          refKind: input.refKind,
+          refId: input.refId,
+          label: input.label,
+          grams: input.grams,
+          eligibilityAtPlanTime: verdict.status,
+        },
+      ],
+      needsReview: !verdict.canAutoPlan,
+      reviewReason: verdict.canAutoPlan ? null : `${input.label}: ${verdict.status}`,
+    };
+    await this.db.plannedMeals.add(meal);
+    return { plan, meal };
+  }
+
+  async generateAndSaveShoppingList(
+    actorUserId: string,
+    mealPlanId: string,
+  ): Promise<{ list: ShoppingList; items: ShoppingItem[] }> {
+    await this.requireLegalConsent(actorUserId);
+    const plan = await this.db.mealPlans.get(mealPlanId);
+    if (!plan) {
+      throw new Error('Jídelníček nebyl nalezen.');
+    }
+    await this.requireHouseholdRole(plan.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const [meals, stockLots, restrictions, ctx] = await Promise.all([
+      this.db.plannedMeals.where('mealPlanId').equals(mealPlanId).toArray(),
+      this.db.stockLots.where('householdId').equals(plan.householdId).toArray(),
+      this.db.dogRestrictions.where('dogId').equals(plan.dogId).toArray(),
+      this.buildEligibilityContext(plan.householdId),
+    ]);
+
+    const ts = nowIso();
+    const list: ShoppingList = {
+      id: makeId('shop'),
+      householdId: plan.householdId,
+      mealPlanId: plan.id,
+      title: `Nákup pro ${plan.title}`,
+      currency: 'CZK',
+      createdAt: ts,
+      updatedAt: ts,
+      syncStatus: 'PENDING_UPLOAD',
+    };
+
+    const items = generateShoppingListFromPlan(
+      meals,
+      stockLots,
+      restrictions,
+      ctx,
+      list.id,
+      plan.householdId,
+    );
+
+    await this.db.transaction('rw', [this.db.shoppingLists, this.db.shoppingItems], async () => {
+      await this.db.shoppingLists.add(list);
+      if (items.length > 0) {
+        await this.db.shoppingItems.bulkAdd(items);
+      }
+    });
+
+    return { list, items };
+  }
+
+  async updateShoppingItem(
+    itemId: string,
+    patch: { manualPrice?: number | null; isPurchased?: boolean },
+  ): Promise<void> {
+    await this.db.shoppingItems.update(itemId, {
+      ...patch,
+      syncStatus: 'PENDING_UPLOAD',
+    });
+  }
+
+  // ============================================================================
+  // HEALTH JOURNAL & WEIGHT RECORDS
+  // ============================================================================
+
+  async addWeightRecord(
+    actorUserId: string,
+    input: {
+      householdId: string;
+      dogId: string;
+      recordedAt: string;
+      weightKg: number;
+      bcs: number;
+      mcs: MuscleConditionScore;
+      notes: string;
+    },
+  ): Promise<WeightRecord> {
+    await this.requireLegalConsent(actorUserId);
+    await this.requireHouseholdRole(input.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const record: WeightRecord = {
+      id: makeId('wt'),
+      ...input,
+      syncStatus: 'PENDING_UPLOAD',
+    };
+    await this.db.weightRecords.add(record);
+    await this.updateDog(actorUserId, input.dogId, {
+      currentWeightKg: input.weightKg,
+      bcs: input.bcs,
+      mcs: input.mcs,
+    });
+    return record;
+  }
+
+  async addHealthEvent(
+    actorUserId: string,
+    input: {
+      householdId: string;
+      dogId: string;
+      eventType: HealthEventType;
+      occurredAt: string;
+      title: string;
+      stoolScore: number | null;
+      severity: number | null;
+      notes: string;
+      attachmentDataUrl?: string | null;
+      attachmentStoragePath?: string | null;
+    },
+  ): Promise<HealthEvent> {
+    await this.requireLegalConsent(actorUserId);
+    await this.requireHouseholdRole(input.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const event: HealthEvent = {
+      id: makeId('hlth'),
+      householdId: input.householdId,
+      dogId: input.dogId,
+      eventType: input.eventType,
+      occurredAt: input.occurredAt,
+      title: input.title.trim(),
+      stoolScore: input.stoolScore,
+      severity: input.severity,
+      notes: input.notes.trim(),
+      attachmentDataUrl: input.attachmentDataUrl ?? null,
+      attachmentStoragePath: input.attachmentStoragePath ?? null,
+      syncStatus: 'PENDING_UPLOAD',
+    };
+    await this.db.healthEvents.add(event);
+    await this.enqueueSync('health_events', event.id, 'UPSERT', event);
+    return event;
+  }
+
+  // ============================================================================
+  // COMMUNITY PRODUCT CATALOG & VERIFICATION WORKFLOW (DoD #6)
+  // ============================================================================
+
+  async submitCommunityProduct(
+    authorUserId: string,
+    input: SubmitCommunityProductInput,
+  ): Promise<CatalogItem> {
+    const ts = nowIso();
+    const itemId = makeId('cat');
+    const compId = makeId('comp');
+
+    const comp: ProductCompositionVersion = {
+      id: compId,
+      catalogItemId: itemId,
+      versionNumber: 1,
+      isCompositionComplete: input.isCompositionComplete,
+      lines: input.lines,
+      nutrientsPer100g: createNutrientProfile(input.nutrientsPer100g),
+      functionalTags: input.functionalTags,
+      createdByUserId: authorUserId,
+      createdAt: ts,
+    };
+
+    const item: CatalogItem = {
+      id: itemId,
+      brand: input.brand.trim(),
+      nameCs: input.nameCs.trim(),
+      nameEn: (input.nameEn || input.nameCs).trim(),
+      itemType: input.itemType,
+      verificationStatus: 'PENDING_REVIEW', // Immediately published as pending review
+      activeCompositionVersionId: compId,
+      labelPhotoDataUrl: input.labelPhotoDataUrl,
+      labelPhotoStoragePath: input.labelPhotoStoragePath,
+      createdByUserId: authorUserId,
+      verifiedByAdminUserId: null,
+      confirmationCount: 0,
+      mergedIntoCatalogItemId: null,
+      createdAt: ts,
+      updatedAt: ts,
+      syncStatus: 'PENDING_UPLOAD',
+    };
+
+    await this.db.transaction(
+      'rw',
+      [this.db.catalogItems, this.db.productCompositionVersions, this.db.syncQueue],
+      async () => {
+        await this.db.productCompositionVersions.add(comp);
+        await this.db.catalogItems.add(item);
+        await this.enqueueSync('catalog_items', item.id, 'UPSERT', item);
+      },
+    );
+
+    return item;
+  }
+
+  async confirmCommunityProduct(
+    catalogItemId: string,
+    verifierUserId: string,
+    isAdminApproval: boolean = false,
+  ): Promise<CatalogItem> {
+    const item = await this.db.catalogItems.get(catalogItemId);
+    if (!item) {
+      throw new Error('Komunitní produkt nebyl nalezen.');
+    }
+    if (item.createdByUserId === verifierUserId && !isAdminApproval) {
+      throw new Error('Autor nemůže potvrdit vlastní přidaný produkt.');
+    }
+
+    const existingVote = await this.db.communityVerifications
+      .where('[catalogItemId+userId]')
+      .equals([catalogItemId, verifierUserId])
+      .first();
+
+    if (!existingVote) {
+      await this.db.communityVerifications.add({
+        id: makeId('cver'),
+        catalogItemId,
+        userId: verifierUserId,
+        isAdminApproval,
+        confirmedAt: nowIso(),
+        syncStatus: 'PENDING_UPLOAD',
+      });
+    }
+
+    const votes = await this.db.communityVerifications
+      .where('catalogItemId')
+      .equals(catalogItemId)
+      .toArray();
+
+    const independentCount = new Set(
+      votes.filter((v) => v.userId !== item.createdByUserId).map((v) => v.userId),
+    ).size;
+
+    const shouldVerify = isAdminApproval || independentCount >= COMMUNITY_VERIFICATION_THRESHOLD;
+    const updated: CatalogItem = {
+      ...item,
+      confirmationCount: independentCount,
+      verificationStatus: shouldVerify ? 'VERIFIED' : item.verificationStatus,
+      verifiedByAdminUserId: isAdminApproval ? verifierUserId : item.verifiedByAdminUserId,
+      updatedAt: nowIso(),
+      syncStatus: 'PENDING_UPLOAD',
+    };
+
+    await this.db.catalogItems.put(updated);
+    return updated;
+  }
+
+  async reportCommunityProduct(
+    catalogItemId: string,
+    reportedByUserId: string,
+    reason: string,
+  ): Promise<CompositionReport> {
+    const report: CompositionReport = {
+      id: makeId('rep'),
+      catalogItemId,
+      reportedByUserId,
+      reason: reason.trim(),
+      status: 'OPEN',
+      createdAt: nowIso(),
+      syncStatus: 'PENDING_UPLOAD',
+    };
+    await this.db.transaction('rw', [this.db.compositionReports, this.db.catalogItems], async () => {
+      await this.db.compositionReports.add(report);
+      await this.db.catalogItems.update(catalogItemId, {
+        verificationStatus: 'FLAGGED',
+        updatedAt: nowIso(),
+      });
+    });
+    return report;
+  }
+
+  async mergeDuplicateCommunityProduct(
+    duplicateItemId: string,
+    canonicalItemId: string,
+  ): Promise<void> {
+    if (duplicateItemId === canonicalItemId) {
+      return;
+    }
+    await this.db.catalogItems.update(duplicateItemId, {
+      mergedIntoCatalogItemId: canonicalItemId,
+      updatedAt: nowIso(),
+      syncStatus: 'PENDING_UPLOAD',
+    });
+  }
+}
+
+export const barfiqRepo = new BarfiqRepository(barfiqDb);

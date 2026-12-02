@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="BARFiq">
+  <defs>
+    <linearGradient id="barfiqAura" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0A5E4E" />
+      <stop offset="100%" stop-color="#093B33" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#barfiqAura)" />
+  <circle cx="32" cy="32" r="22" fill="none" stroke="#D8C08A" stroke-width="3.5" />
+  <circle cx="32" cy="38" r="8.5" fill="#D8C08A" />
+  <circle cx="23.5" cy="24" r="3.6" fill="#F0EDE4" />
+  <circle cx="32" cy="20" r="4" fill="#F0EDE4" />
+  <circle cx="40.5" cy="24" r="3.6" fill="#F0EDE4" />
+</svg>

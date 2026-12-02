@@ -1,28 +1,23 @@
-# Dependencies & builds
+# Dependencies and build outputs
 node_modules/
 dist/
 coverage/
-.vite/
 
-# Environment & secrets
+# Environment and secrets (never commit)
 .env
 .env.local
 .env.*.local
 *.pem
 *.key
 
-# Android local build artifacts
+# Android Gradle build caches and local machine SDK pointers
 android/app/build/
-android/build/
 android/.gradle/
 android/local.properties
 android/captures/
-*.apk
-*.aab
-*.keystore
-*.jks
+android/.cxx/
 
-# OS & editor files
+# Editor and OS files
 .DS_Store
 Thumbs.db
 *.log

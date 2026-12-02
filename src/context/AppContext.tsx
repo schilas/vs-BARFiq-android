@@ -1,0 +1,315 @@
+// We hold the active user, legal consent state, selected household, selected dog, theme, and sync status in one shared context.
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { useTranslation } from 'react-i18next';
+import { barfiqDb, type BarfiqDatabase } from '../db/barfiqDb';
+import { BarfiqRepository } from '../db/repositories';
+import { flushSyncQueue, pruneHistoricalLocalCache } from '../db/syncEngine';
+import { getSupabaseClient } from '../lib/supabaseClient';
+import type {
+  AppUser,
+  Dog,
+  Household,
+  HouseholdRole,
+  LocaleCode,
+  ThemeMode,
+} from '../types/domain';
+
+export type AppTabId = 'diary' | 'planner' | 'stock' | 'dogs' | 'catalog';
+
+interface AppContextValue {
+  db: BarfiqDatabase;
+  repo: BarfiqRepository;
+  isReady: boolean;
+  currentUser: AppUser | null;
+  hasConsent: boolean;
+  activeTab: AppTabId;
+  setActiveTab: (tab: AppTabId) => void;
+  households: Array<{ household: Household; role: HouseholdRole }>;
+  activeHouseholdId: string | null;
+  activeHouseholdRole: HouseholdRole | null;
+  setActiveHouseholdId: (id: string) => void;
+  dogs: Dog[];
+  activeDog: Dog | null;
+  setActiveDogId: (id: string) => void;
+  theme: ThemeMode;
+  effectiveTheme: 'light' | 'dark';
+  toggleTheme: () => void;
+  locale: LocaleCode;
+  setLocale: (lang: LocaleCode) => void;
+  isOnline: boolean;
+  pendingSyncCount: number;
+  signInLocal: (email: string, displayName: string, isAdmin?: boolean) => Promise<void>;
+  signOut: () => Promise<void>;
+  acceptConsentNow: () => Promise<void>;
+  triggerSyncNow: () => Promise<{ syncedCount: number; failedCount: number }>;
+  refreshHouseholds: () => Promise<void>;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+const USER_STORAGE_KEY = 'barfiq_active_user_id_v1';
+const THEME_STORAGE_KEY = 'barfiq_theme_v1';
+
+export function AppProvider({
+  children,
+  database = barfiqDb,
+}: {
+  children: React.ReactNode;
+  database?: BarfiqDatabase;
+}) {
+  const { i18n } = useTranslation();
+  const repo = useMemo(() => new BarfiqRepository(database), [database]);
+
+  const [isReady, setIsReady] = useState(false);
+  const [activeUserId, setActiveUserId] = useState<string | null>(() => {
+    try {
+      return globalThis.localStorage?.getItem(USER_STORAGE_KEY) ?? null;
+    } catch {
+      return null;
+    }
+  });
+  const [activeTab, setActiveTab] = useState<AppTabId>('diary');
+  const [activeHouseholdId, setActiveHouseholdId] = useState<string | null>(null);
+  const [activeDogId, setActiveDogId] = useState<string | null>(null);
+  const [households, setHouseholds] = useState<
+    Array<{ household: Household; role: HouseholdRole }>
+  >([]);
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    try {
+      const saved = globalThis.localStorage?.getItem(THEME_STORAGE_KEY);
+      if (saved === 'light' || saved === 'dark' || saved === 'system') {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return 'light';
+  });
+
+  const effectiveTheme: 'light' | 'dark' = useMemo(() => {
+    if (theme !== 'system') {
+      return theme;
+    }
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
+      return 'dark';
+    }
+    return 'light';
+  }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', effectiveTheme);
+    try {
+      globalThis.localStorage?.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore
+    }
+  }, [effectiveTheme, theme]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      void flushSyncQueue(database);
+    };
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [database]);
+
+  // Seed reference data and trim >90-day synced cache once on startup.
+  useEffect(() => {
+    let mounted = true;
+    void (async () => {
+      await repo.ensureReferenceDataSeeded();
+      await pruneHistoricalLocalCache(database);
+      if (mounted) {
+        setIsReady(true);
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [database, repo]);
+
+  const currentUser =
+    useLiveQuery(
+      async () => (activeUserId ? await database.users.get(activeUserId) : undefined),
+      [database, activeUserId],
+    ) ?? null;
+
+  const hasConsent =
+    useLiveQuery(
+      () => (activeUserId ? repo.hasAcceptedCurrentConsent(activeUserId) : Promise.resolve(false)),
+      [repo, activeUserId],
+    ) ?? false;
+
+  const pendingSyncCount =
+    useLiveQuery(() => database.syncQueue.count(), [database]) ?? 0;
+
+  const refreshHouseholds = useCallback(async () => {
+    if (!activeUserId) {
+      setHouseholds([]);
+      setActiveHouseholdId(null);
+      return;
+    }
+    const list = await repo.getUserHouseholds(activeUserId);
+    setHouseholds(list);
+    setActiveHouseholdId((prev) => {
+      if (prev && list.some((h) => h.household.id === prev)) {
+        return prev;
+      }
+      return list[0]?.household.id ?? null;
+    });
+  }, [activeUserId, repo]);
+
+  useEffect(() => {
+    void refreshHouseholds();
+  }, [refreshHouseholds, hasConsent]);
+
+  const dogs =
+    useLiveQuery(
+      () =>
+        activeHouseholdId
+          ? database.dogs
+              .where('householdId')
+              .equals(activeHouseholdId)
+              .filter((d) => d.isActive)
+              .toArray()
+          : Promise.resolve([] as Dog[]),
+      [database, activeHouseholdId],
+    ) ?? [];
+
+  useEffect(() => {
+    if (dogs.length === 0) {
+      setActiveDogId(null);
+    } else if (!activeDogId || !dogs.some((d) => d.id === activeDogId)) {
+      setActiveDogId(dogs[0].id);
+    }
+  }, [dogs, activeDogId]);
+
+  const activeDog = useMemo(
+    () => dogs.find((d) => d.id === activeDogId) ?? dogs[0] ?? null,
+    [dogs, activeDogId],
+  );
+
+  const activeHouseholdRole = useMemo(
+    () => households.find((h) => h.household.id === activeHouseholdId)?.role ?? null,
+    [households, activeHouseholdId],
+  );
+
+  const signInLocal = useCallback(
+    async (email: string, displayName: string, isAdmin: boolean = false) => {
+      const user = await repo.registerLocalUser(email, displayName, isAdmin);
+      setActiveUserId(user.id);
+      try {
+        globalThis.localStorage?.setItem(USER_STORAGE_KEY, user.id);
+      } catch {
+        // ignore
+      }
+      const existing = await repo.getUserHouseholds(user.id);
+      if (existing.length === 0) {
+        await repo.createHousehold(user, `Domácnost (${user.displayName})`);
+      }
+      await refreshHouseholds();
+    },
+    [repo, refreshHouseholds],
+  );
+
+  const signOut = useCallback(async () => {
+    const client = getSupabaseClient();
+    if (client) {
+      await client.auth.signOut();
+    }
+    setActiveUserId(null);
+    setActiveHouseholdId(null);
+    setActiveDogId(null);
+    try {
+      globalThis.localStorage?.removeItem(USER_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const acceptConsentNow = useCallback(async () => {
+    if (!activeUserId) {
+      return;
+    }
+    const lang: LocaleCode = i18n.language === 'en' ? 'en' : 'cs';
+    await repo.acceptLegalConsent(activeUserId, lang);
+    const list = await repo.getUserHouseholds(activeUserId);
+    if (list.length === 0 && currentUser) {
+      await repo.createHousehold(currentUser, `Domácnost (${currentUser.displayName})`);
+    }
+    await refreshHouseholds();
+  }, [activeUserId, currentUser, i18n.language, refreshHouseholds, repo]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  const locale: LocaleCode = i18n.language === 'en' ? 'en' : 'cs';
+
+  const setLocale = useCallback(
+    (lang: LocaleCode) => {
+      void i18n.changeLanguage(lang);
+      document.documentElement.lang = lang;
+      try {
+        globalThis.localStorage?.setItem('barfiq_lang', lang);
+      } catch {
+        // ignore
+      }
+    },
+    [i18n],
+  );
+
+  const triggerSyncNow = useCallback(async () => {
+    const res = await flushSyncQueue(database);
+    return { syncedCount: res.syncedCount, failedCount: res.failedCount };
+  }, [database]);
+
+  const value: AppContextValue = {
+    db: database,
+    repo,
+    isReady,
+    currentUser,
+    hasConsent,
+    activeTab,
+    setActiveTab,
+    households,
+    activeHouseholdId,
+    activeHouseholdRole,
+    setActiveHouseholdId,
+    dogs,
+    activeDog,
+    setActiveDogId,
+    theme,
+    effectiveTheme,
+    toggleTheme,
+    locale,
+    setLocale,
+    isOnline,
+    pendingSyncCount,
+    signInLocal,
+    signOut,
+    acceptConsentNow,
+    triggerSyncNow,
+    refreshHouseholds,
+  };
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}
+
+export function useAppContext(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) {
+    throw new Error('useAppContext must be used inside AppProvider');
+  }
+  return ctx;
+}

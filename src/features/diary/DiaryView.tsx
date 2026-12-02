@@ -1,0 +1,589 @@
+// We let owners record real meals with live recursive allergy checks and inspect both Layer 1 and Layer 2 nutrition.
+import { useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { AlertTriangle, CheckCircle2, CloudDownload, PlusCircle, ShieldCheck } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { SafetyBadge } from '../../components/ui/SafetyBadge';
+import { SearchableSelect, type SearchableOption } from '../../components/ui/SearchableSelect';
+import { useAppContext } from '../../context/AppContext';
+import {
+  FUNCTIONAL_TAGS_BY_KEY,
+  LAYER_1_MICRONUTRIENT_KEYS,
+  NUTRIENT_DEFINITIONS_BY_KEY,
+} from '../../data/nutrients';
+import { fetchOlderHistoryOnline } from '../../db/syncEngine';
+import { calculateDogNutritionalNeeds } from '../../domain/dogNeeds';
+import { checkEligibility, type EligibilityCatalogContext } from '../../domain/eligibilityEngine';
+import { evaluateFunctionalCoverage } from '../../domain/functionalTracker';
+import { aggregateMealNutrients, evaluatePeriodNutritionBalance } from '../../domain/nutritionEngine';
+import type { FeedingEvent, FoodReferenceKind } from '../../types/domain';
+
+interface SelectableFeedSource {
+  compositeKey: string;
+  refKind: FoodReferenceKind;
+  refId: string;
+  label: string;
+  sublabel: string;
+  stockLotId: string | null;
+}
+
+export function DiaryView() {
+  const { t } = useTranslation();
+  const { db, repo, currentUser, activeHouseholdId, activeDog, locale, setActiveTab } =
+    useAppContext();
+
+  const [selectedSourceKey, setSelectedSourceKey] = useState('INGREDIENT:ing-beef-chuck');
+  const [grams, setGrams] = useState('250');
+  const [fedAt, setFedAt] = useState(() => new Date().toISOString().slice(0, 16));
+  const [notes, setNotes] = useState('');
+  const [overrideConfirmed, setOverrideConfirmed] = useState(false);
+  const [periodDays, setPeriodDays] = useState<1 | 7 | 30>(7);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [olderCloudFeedings, setOlderCloudFeedings] = useState<FeedingEvent[]>([]);
+  const [olderCloudNote, setOlderCloudNote] = useState<string | null>(null);
+
+  const ingredients = useLiveQuery(() => db.ingredients.toArray(), [db]) ?? [];
+  const catalogItems = useLiveQuery(() => db.catalogItems.toArray(), [db]) ?? [];
+  const compVersions = useLiveQuery(() => db.productCompositionVersions.toArray(), [db]) ?? [];
+  const recipes = useLiveQuery(() => db.recipes.toArray(), [db]) ?? [];
+  const recipeVersions = useLiveQuery(() => db.recipeVersions.toArray(), [db]) ?? [];
+  // We watch only the dog's simple text tag so background table updates do not reset our reading lists.
+  const activeDogId = activeDog?.id ?? null;
+
+  const stockLots =
+    useLiveQuery(
+      async () =>
+        activeHouseholdId
+          ? await db.stockLots
+              .where('householdId')
+              .equals(activeHouseholdId)
+              .filter((l) => l.remainingGrams > 0)
+              .toArray()
+          : [],
+      [db, activeHouseholdId],
+    ) ?? [];
+  const restrictions =
+    useLiveQuery(
+      async () =>
+        activeDogId ? await db.dogRestrictions.where('dogId').equals(activeDogId).toArray() : [],
+      [db, activeDogId],
+    ) ?? [];
+  const snapshots =
+    useLiveQuery(
+      async () =>
+        activeDogId
+          ? await db.feedingSnapshots
+              .where('dogId')
+              .equals(activeDogId)
+              .reverse()
+              .sortBy('capturedAt')
+          : [],
+      [db, activeDogId],
+    ) ?? [];
+
+  const catalogCtx: EligibilityCatalogContext = useMemo(
+    () => ({
+      ingredientsById: Object.fromEntries(ingredients.map((i) => [i.id, i])),
+      catalogItemsById: Object.fromEntries(catalogItems.map((c) => [c.id, c])),
+      compositionVersionsById: Object.fromEntries(compVersions.map((v) => [v.id, v])),
+      recipeVersionsById: Object.fromEntries(recipeVersions.map((v) => [v.id, v])),
+      stockLotsById: Object.fromEntries(stockLots.map((l) => [l.id, l])),
+    }),
+    [ingredients, catalogItems, compVersions, recipeVersions, stockLots],
+  );
+
+  // Build searchable feed options covering raw ingredients, commercial mixes, recipes, and stocked freezer portions.
+  const feedSources: SelectableFeedSource[] = useMemo(() => {
+    const list: SelectableFeedSource[] = [];
+    for (const lot of stockLots) {
+      list.push({
+        compositeKey: `STOCK_LOT:${lot.id}`,
+        refKind: 'STOCK_LOT',
+        refId: lot.id,
+        label: lot.label,
+        sublabel: `${t(`stock.${lot.locationType}`)} | ${lot.remainingGrams} g`,
+        stockLotId: lot.id,
+      });
+    }
+    for (const ing of ingredients) {
+      list.push({
+        compositeKey: `INGREDIENT:${ing.id}`,
+        refKind: 'INGREDIENT',
+        refId: ing.id,
+        label: locale === 'cs' ? ing.nameCs : ing.nameEn,
+        sublabel: 'USDA',
+        stockLotId: null,
+      });
+    }
+    for (const item of catalogItems.filter((c) => !c.mergedIntoCatalogItemId)) {
+      list.push({
+        compositeKey: `CATALOG_ITEM:${item.id}`,
+        refKind: 'CATALOG_ITEM',
+        refId: item.id,
+        label: `${item.brand} - ${locale === 'cs' ? item.nameCs : item.nameEn}`,
+        sublabel: t(`catalog.status${item.verificationStatus}`),
+        stockLotId: null,
+      });
+    }
+    for (const rec of recipes) {
+      list.push({
+        compositeKey: `RECIPE_VERSION:${rec.activeVersionId}`,
+        refKind: 'RECIPE_VERSION',
+        refId: rec.activeVersionId,
+        label: rec.name,
+        sublabel: 'Recept',
+        stockLotId: null,
+      });
+    }
+    return list;
+  }, [stockLots, ingredients, catalogItems, recipes, locale, t]);
+
+  const activeSource =
+    feedSources.find((s) => s.compositeKey === selectedSourceKey) ?? feedSources[0] ?? null;
+
+  const liveVerdict = useMemo(() => {
+    if (!activeSource) {
+      return null;
+    }
+    return checkEligibility(activeSource.refKind, activeSource.refId, restrictions, catalogCtx);
+  }, [activeSource, restrictions, catalogCtx]);
+
+  const targets = useMemo(
+    () => (activeDog ? calculateDogNutritionalNeeds(activeDog) : null),
+    [activeDog],
+  );
+
+  // Compute Layer 1 period balance and Layer 2 functional frequency over the selected window.
+  const { periodBalance, functionalReport, todayGrams } = useMemo(() => {
+    if (!targets) {
+      return { periodBalance: null, functionalReport: null, todayGrams: 0 };
+    }
+    const nowMs = Date.now();
+    const cutoffMs = nowMs - periodDays * 24 * 60 * 60 * 1000;
+    const todayPrefix = new Date().toISOString().slice(0, 10);
+
+    const recent = snapshots.filter((s) => new Date(s.capturedAt).getTime() >= cutoffMs);
+    const todaySum = snapshots
+      .filter((s) => s.capturedAt.slice(0, 10) === todayPrefix)
+      .reduce((acc, s) => acc + s.totalGrams, 0);
+
+    const mealSummaries = recent.map((snap) =>
+      aggregateMealNutrients(
+        snap.frozenItems.map((i) => ({ refKind: i.refKind, refId: i.refId, grams: i.grams })),
+        catalogCtx,
+      ),
+    );
+
+    return {
+      periodBalance: evaluatePeriodNutritionBalance(mealSummaries, targets, periodDays),
+      functionalReport: evaluateFunctionalCoverage(snapshots, periodDays),
+      todayGrams: Math.round(todaySum),
+    };
+  }, [snapshots, targets, periodDays, catalogCtx]);
+
+  if (!activeDog || !activeHouseholdId || !currentUser) {
+    return (
+      <div className="aura-card p-6 text-center">
+        <h1 className="mb-2 text-2xl font-bold">{t('diary.title')}</h1>
+        <p className="mb-4 text-sm" style={{ color: 'var(--text-secondary)' }}>
+          {t('diary.noDogPrompt')}
+        </p>
+        <button type="button" onClick={() => setActiveTab('dogs')} className="aura-btn-primary">
+          {t('dogs.addDogCta')}
+        </button>
+      </div>
+    );
+  }
+
+  const handleLogSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeSource || !liveVerdict) {
+      return;
+    }
+    const numericGrams = Number(grams);
+    if (!Number.isFinite(numericGrams) || numericGrams <= 0) {
+      return;
+    }
+    if (liveVerdict.requiresWarningOnManualLog && !overrideConfirmed) {
+      return;
+    }
+
+    await repo.logFeedingEvent(currentUser.id, {
+      householdId: activeHouseholdId,
+      dogId: activeDog.id,
+      fedAt: new Date(fedAt).toISOString(),
+      items: [
+        {
+          refKind: activeSource.refKind,
+          refId: activeSource.refId,
+          label: activeSource.label,
+          grams: numericGrams,
+          stockLotId: activeSource.stockLotId,
+        },
+      ],
+      notes,
+      hadSafetyOverride: liveVerdict.requiresWarningOnManualLog,
+    });
+
+    setNotes('');
+    setOverrideConfirmed(false);
+    setStatusMessage(`${activeSource.label} (${numericGrams} g) uloženo.`);
+  };
+
+  const handleLoadOlderCloud = async () => {
+    const cutoff90 = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
+    const res = await fetchOlderHistoryOnline(activeDog.id, cutoff90);
+    setOlderCloudFeedings(res.feedingEvents);
+    if (res.feedingEvents.length === 0) {
+      setOlderCloudNote(t('diary.olderCloudEmpty'));
+    } else {
+      setOlderCloudNote(null);
+    }
+  };
+
+  const searchableOptions: SearchableOption[] = feedSources.map((s) => ({
+    id: s.compositeKey,
+    label: s.label,
+    sublabel: s.sublabel,
+  }));
+
+  return (
+    <div className="space-y-6">
+      {/* Bento Top Row: Quick Feeding Logger + Daily KPI Targets */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <section aria-labelledby="diary-heading" className="aura-card p-5 lg:col-span-2">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h1 id="diary-heading" className="m-0 text-2xl font-bold">
+              {t('diary.title')}
+            </h1>
+            {liveVerdict && <SafetyBadge status={liveVerdict.status} result={liveVerdict} showTrace />}
+          </div>
+
+          <form onSubmit={handleLogSubmit} className="space-y-4">
+            <SearchableSelect
+              id="feeding-source"
+              label={t('diary.selectItemLabel')}
+              options={searchableOptions}
+              value={activeSource?.compositeKey ?? ''}
+              onChange={(val) => {
+                setSelectedSourceKey(val);
+                setOverrideConfirmed(false);
+              }}
+              placeholder="Hledat maso, produkt, recept nebo šarži..."
+            />
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1">
+                <label htmlFor="feeding-grams" className="text-sm font-medium">
+                  {t('diary.gramsLabel')}
+                </label>
+                <input
+                  id="feeding-grams"
+                  type="number"
+                  min={1}
+                  max={5000}
+                  step="1"
+                  required
+                  value={grams}
+                  onChange={(e) => setGrams(e.target.value)}
+                  className="aura-input tabular-nums"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label htmlFor="feeding-date" className="text-sm font-medium">
+                  {t('diary.dateTimeLabel')}
+                </label>
+                <input
+                  id="feeding-date"
+                  type="datetime-local"
+                  value={fedAt}
+                  onChange={(e) => setFedAt(e.target.value)}
+                  className="aura-input"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label htmlFor="feeding-notes" className="text-sm font-medium">
+                {t('diary.notesLabel')}
+              </label>
+              <input
+                id="feeding-notes"
+                type="text"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                className="aura-input"
+                placeholder="Např. snědeno s chutí, přidána lžíce vody"
+              />
+            </div>
+
+            {liveVerdict?.requiresWarningOnManualLog && (
+              <label
+                className="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm"
+                style={{
+                  borderColor:
+                    liveVerdict.status === 'FORBIDDEN'
+                      ? 'var(--safety-forbidden-bg)'
+                      : 'var(--safety-verify-bg)',
+                  backgroundColor: 'var(--bg-elevated)',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={overrideConfirmed}
+                  onChange={(e) => setOverrideConfirmed(e.target.checked)}
+                  className="mt-1 h-5 w-5 shrink-0"
+                />
+                <span>
+                  {t('safety.manualOverridePrompt', { status: t(`safety.${liveVerdict.status}`) })}
+                </span>
+              </label>
+            )}
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="submit"
+                disabled={Boolean(liveVerdict?.requiresWarningOnManualLog && !overrideConfirmed)}
+                className="aura-btn-primary"
+              >
+                <PlusCircle size={18} aria-hidden="true" />
+                <span>{t('diary.logFeedingCta')}</span>
+              </button>
+              {statusMessage && (
+                <span className="inline-flex items-center gap-1.5 text-sm font-medium" style={{ color: 'var(--aura-phthalo)' }}>
+                  <CheckCircle2 size={16} aria-hidden="true" />
+                  {statusMessage}
+                </span>
+              )}
+            </div>
+          </form>
+        </section>
+
+        {/* Daily Dynamic Targets KPI Card */}
+        {targets && (
+          <aside className="aura-card flex flex-col justify-between p-5">
+            <div>
+              <h2 className="m-0 mb-3 text-lg font-bold">
+                {activeDog.name} - {t('diary.dailyTarget')}
+              </h2>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-lg p-3" style={{ backgroundColor: 'var(--bg-elevated)' }}>
+                  <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    {t('diary.fedToday')}
+                  </div>
+                  <div className="font-display tabular-nums text-2xl font-bold">
+                    {todayGrams} g
+                  </div>
+                </div>
+                <div className="rounded-lg p-3" style={{ backgroundColor: 'var(--bg-elevated)' }}>
+                  <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    BARF cíl / den
+                  </div>
+                  <div className="font-display tabular-nums text-2xl font-bold">
+                    {targets.dailyFoodGrams} g
+                  </div>
+                </div>
+              </div>
+              <dl className="mt-4 space-y-1.5 text-sm">
+                <div className="flex justify-between">
+                  <dt style={{ color: 'var(--text-muted)' }}>Energie (MER)</dt>
+                  <dd className="m-0 font-display tabular-nums font-semibold">
+                    {targets.merKcal} {t('app.kcal')}
+                  </dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt style={{ color: 'var(--text-muted)' }}>{t('diary.caPRatio')}</dt>
+                  <dd className="m-0 font-display tabular-nums font-semibold">
+                    {periodBalance?.caToPRatio !== null && periodBalance?.caToPRatio !== undefined
+                      ? `${periodBalance.caToPRatio}:1`
+                      : t('app.unknown')}{' '}
+                    (cíl {targets.caToPRatioMin}-{targets.caToPRatioMax}:1)
+                  </dd>
+                </div>
+              </dl>
+            </div>
+
+            <div className="mt-4 flex gap-1.5" role="group" aria-label="Sledované období">
+              {([1, 7, 30] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setPeriodDays(d)}
+                  className={periodDays === d ? 'aura-btn-primary flex-1 text-xs' : 'aura-btn-secondary flex-1 text-xs'}
+                >
+                  {d === 1 ? t('diary.periodDay') : d === 7 ? t('diary.periodWeek') : t('diary.periodMonth')}
+                </button>
+              ))}
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {/* Layer 1 Micronutrients & Layer 2 Functional Bioactives */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <section className="aura-card p-5 lg:col-span-2">
+          <h2 className="m-0 text-lg font-bold">{t('diary.layer1Title')}</h2>
+          <p className="mt-1 mb-4 text-xs" style={{ color: 'var(--text-muted)' }}>
+            {t('diary.layer1Hint')}
+          </p>
+
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr style={{ borderBottom: '1px solid var(--border-strong)' }}>
+                  <th className="py-2 pr-3">Mikroživina</th>
+                  <th className="py-2 pr-3">Průměr / den</th>
+                  <th className="py-2 pr-3">Cíl FEDIAF</th>
+                  <th className="py-2">Stav</th>
+                </tr>
+              </thead>
+              <tbody>
+                {LAYER_1_MICRONUTRIENT_KEYS.map((key) => {
+                  const def = NUTRIENT_DEFINITIONS_BY_KEY[key];
+                  const row = periodBalance?.nutrients[key];
+                  const isUnknown = !row || row.isCompletelyUnknown;
+                  const statusLabel =
+                    !row || row.status === 'UNKNOWN'
+                      ? t('diary.statusUnknown')
+                      : row.status === 'OPTIMAL'
+                        ? t('diary.statusOptimal')
+                        : row.status === 'DEFICIENT'
+                          ? t('diary.statusDeficient')
+                          : t('diary.statusExcess');
+
+                  return (
+                    <tr key={key} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                      <td className="py-2 pr-3 font-medium">
+                        {def.symbol} ({locale === 'cs' ? def.nameCs : def.nameEn})
+                      </td>
+                      <td className="py-2 pr-3 font-display tabular-nums">
+                        {isUnknown ? (
+                          <span className="italic" style={{ color: 'var(--text-muted)' }}>
+                            {t('app.unknown')}
+                          </span>
+                        ) : (
+                          <span>
+                            {row.dailyAverageKnown} {def.unit}
+                            {row.hasUnknownSources ? ` (+ ${t('app.unknown')})` : ''}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2 pr-3 font-display tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        {row?.targetRecommended !== null && row?.targetRecommended !== undefined
+                          ? `${row.targetRecommended} ${def.unit}`
+                          : '-'}
+                      </td>
+                      <td className="py-2 text-xs font-semibold">{statusLabel}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section className="aura-card p-5">
+          <h2 className="m-0 mb-3 text-lg font-bold">{t('diary.layer2Title')}</h2>
+          <div className="space-y-2.5">
+            {functionalReport?.groups.map((group) => {
+              const def = FUNCTIONAL_TAGS_BY_KEY[group.tag];
+              return (
+                <div
+                  key={group.tag}
+                  className="rounded-lg border p-3"
+                  style={{
+                    borderColor: group.isMissingAlert
+                      ? 'var(--safety-verify-bg)'
+                      : 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-elevated)',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-sm">
+                      {locale === 'cs' ? def.nameCs : def.nameEn}
+                    </span>
+                    <span className="font-display tabular-nums text-sm font-bold">
+                      {group.servingsInWindow}/{group.recommendedServings}
+                    </span>
+                  </div>
+                  <p className="m-0 mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+                    {locale === 'cs' ? def.descriptionCs : def.descriptionEn}
+                  </p>
+                  {group.isMissingAlert && (
+                    <div
+                      className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold"
+                      style={{ color: 'var(--safety-verify-bg)' }}
+                    >
+                      <AlertTriangle size={14} aria-hidden="true" />
+                      <span>{t('diary.layer2MissingAlert', { days: functionalReport.windowDays })}</span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+
+      {/* Immutable Feeding Snapshots Timeline */}
+      <section className="aura-card p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="m-0 text-lg font-bold">{t('diary.recentFeedings')}</h2>
+          <button type="button" onClick={() => void handleLoadOlderCloud()} className="aura-btn-secondary text-xs">
+            <CloudDownload size={15} aria-hidden="true" />
+            <span>{t('diary.loadOlderCloud')}</span>
+          </button>
+        </div>
+
+        {olderCloudNote && (
+          <p className="mb-3 text-xs" style={{ color: 'var(--text-muted)' }}>
+            {olderCloudNote}
+          </p>
+        )}
+
+        {snapshots.length === 0 ? (
+          <p className="m-0 text-sm" style={{ color: 'var(--text-muted)' }}>
+            {t('diary.noFeedings')}
+          </p>
+        ) : (
+          <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            {snapshots.slice(0, 15).map((snap) => (
+              <div key={snap.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                <div>
+                  <div className="font-medium text-sm">
+                    {snap.frozenItems.map((i) => `${i.label} (${i.grams} g)`).join(', ')}
+                  </div>
+                  <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    {snap.capturedAt.slice(0, 16).replace('T', ' ')} |{' '}
+                    <span className="inline-flex items-center gap-1">
+                      <ShieldCheck size={12} aria-hidden="true" />
+                      {t('diary.snapshotFrozenBadge')}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="font-display tabular-nums text-sm font-bold">
+                    {snap.totalGrams} g
+                  </span>
+                  <SafetyBadge status={snap.eligibilityStatusAtFeeding} />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {olderCloudFeedings.length > 0 && (
+          <div className="mt-4 border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
+            <h3 className="m-0 mb-2 text-sm font-semibold">Starší záznamy ze serveru</h3>
+            {olderCloudFeedings.map((ev) => (
+              <div key={ev.id} className="text-xs py-1">
+                {ev.fedAt.slice(0, 10)}: {ev.items.map((i) => `${i.label} (${i.grams} g)`).join(', ')}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -1,68 +1,89 @@
-# Spec: BARFiq - Deterministic BARF Dog Food Planner (Web, PWA & Android)
+# Spec: BARFiq Deterministic Raw Dog Food Planner (Web, PWA & Android)
 
 ## Objective
-Build a 100% free, strictly deterministic (zero generative AI), offline-first raw dog food (BARF) diary, nutritional balance analyzer, stock/batch manager, weekly meal planner, health journal, and community product catalog for Web, PWA, and Android (Capacitor), fulfilling every requirement and Definition of Done criterion in `barfiq_product_requirements_prompt_prp_v2_0.md`.
 
-### Core Assumptions
-1. Local-first operation via IndexedDB + Dexie.js works standalone immediately without requiring live cloud credentials, and synchronizes automatically with Supabase PostgreSQL/Auth/Storage whenever `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` are configured.
-2. All Czech (`cs`) and English (`en`) UI copy is maintained in `react-i18next` JSON resources (`src/i18n/locales/`), with zero em-dashes (`—` / `–`) and zero emoji icons.
-3. All nutrition math is pure, deterministic, versioned (`ENGINE_VERSION = "2.0.0"`), and preserves `null` as explicit `"unknown"` rather than coercing missing values to `0`.
-4. Android packaging uses Capacitor (`@capacitor/core`, `@capacitor/cli`, `@capacitor/android`) syncing `dist/` into `android/`.
+Build **BARFiq** (v2.0), a 100% free, strictly deterministic (zero generative AI) raw dog food (BARF) diary, two-layer nutrition analyzer, recursive safety verifier, offline-first stock & batch manager, weekly meal planner, health journal with veterinary PDF export, and community catalog across responsive Web, installable PWA, and Capacitor Android.
 
 ## Tech Stack
-- **UI & Build**: React 19, TypeScript 5, Vite 6, `react-router-dom`, `lucide-react`
-- **Localization**: `i18next`, `react-i18next` (`cs` default, `en`)
-- **Validation**: `zod`
-- **Offline Storage**: IndexedDB via `dexie` 4 and `dexie-react-hooks`
-- **Cloud Backend**: `@supabase/supabase-js` (PostgreSQL with RLS, Auth Email/Password + Google OAuth, Storage)
-- **PWA & Mobile**: `vite-plugin-pwa`, `@capacitor/core`, `@capacitor/cli`, `@capacitor/android`
-- **PDF Export**: `jspdf`, `jspdf-autotable`
-- **Testing & Quality**: `vitest`, `@testing-library/react`, `@testing-library/user-event`, `fake-indexeddb`, `@electric-sql/pglite`, `eslint`
+
+- **UI & Build**: React 19, TypeScript 5.8, Vite 6, Tailwind CSS 4 (`@tailwindcss/vite`), Lucide React SVG icons, self-hosted `@fontsource/space-grotesk` and `@fontsource/inter`.
+- **PWA & Android**: `vite-plugin-pwa` (Workbox offline cache & Web App Manifest) and Capacitor (`@capacitor/core`, `@capacitor/cli`, `@capacitor/android`, `@capacitor/local-notifications`, `@capacitor/filesystem`, `@capacitor/share`).
+- **Offline Storage**: IndexedDB via Dexie.js 4 (`dexie`, `dexie-react-hooks`) as the local single source of truth with idempotent sync queue and 90-day rolling log cache.
+- **Cloud Backend**: Supabase (`@supabase/supabase-js` + PostgreSQL 17 SQL migrations in `supabase/migrations/` with strict Row-Level Security, Email/Password + Google OAuth, and Storage with mandatory client-side compression).
+- **Localization**: `i18next` + `react-i18next` (`cs` default, `en` complete parity).
+- **Validation & Exports**: `zod` at all form/input boundaries, `jspdf` for downloadable veterinary PDF reports.
+- **Testing**: Vitest, React Testing Library, `fake-indexeddb`, `@electric-sql/pglite` (real PostgreSQL WASM verification for Supabase migrations).
 
 ## Commands
-- Install: `npm install`
-- Dev server: `npm run dev`
-- Type check: `npx tsc --noEmit`
-- Unit, DB & UI tests: `npx vitest run`
-- Lint: `npm run lint`
-- Production Web + PWA build: `npm run build`
-- Capacitor Android sync: `npx cap sync android`
+
+```powershell
+# Install dependencies
+npm install
+
+# Run full automated test suite (domain, Dexie offline/idempotency, PGlite SQL, i18n, UI flows)
+npm test
+
+# Type check
+npx tsc --noEmit
+
+# Lint
+npm run lint
+
+# Build production web + PWA bundle
+npm run build
+
+# Sync compiled web assets to native Capacitor Android project
+npx cap sync android
+```
 
 ## Project Structure
-- `src/types/` - Shared strict TypeScript contracts and discriminated unions
-- `src/validation/` - Zod schemas at user/external boundaries
-- `src/data/` - Reference breed catalog, nutrient catalog, USDA raw ingredients, starter commercial products
-- `src/domain/` - Pure deterministic engines (targets, two-layer nutrition, recursive safety, planner, inventory/batching, community workflow, image compression, 90-day sync policy, veterinary PDF)
-- `src/db/` - Dexie 4 IndexedDB schema, local seeding, transactional offline-first repository
-- `src/lib/` - Supabase client and cloud sync bridge
-- `src/i18n/` - `react-i18next` setup and CZ/EN dictionaries
-- `src/styles/` - AURA Light & Dark semantic CSS tokens and layout styles
-- `src/components/` & `src/pages/` - Accessible, Hick's Law responsive React UI
-- `supabase/` - Production PostgreSQL migrations, RLS policies, triggers, idempotent RPC, and seed SQL
-- `tests/` - Domain unit tests, Dexie offline/idempotency tests, PGlite Postgres migration/RLS tests, UI flow and design compliance tests
-- `documentation/` - Diataxis user and technical documentation
+
+- `src/types/` — Shared strict TypeScript contracts and discriminated unions.
+- `src/data/` — Reference dog breed catalog (35+ breeds), FEDIAF micronutrient definitions, functional tags, and USDA-grounded raw BARF ingredient catalog.
+- `src/domain/` — 100% pure, deterministic business engines (zero UI/DB side effects).
+- `src/db/` — Dexie.js 4 offline database, repositories, idempotent stock ledger, and 90-day rolling sync/pruning engine.
+- `src/lib/` — Mandatory client-side image compression (`<= 1200px` WebP/JPEG) and Supabase client adapter.
+- `src/i18n/` — Czech (`cs`) and English (`en`) translation catalogs.
+- `src/components/` & `src/features/` — AURA-branded (Light & Dark) Hick's Law UI views.
+- `supabase/` — Production PostgreSQL schema migrations, RLS policies, RPCs, storage policies, and reference seed SQL.
+- `android/` — Generated and synced Capacitor native Android wrapper.
+- `tests/` — Vitest unit, database, compression, i18n, and UI integration test suites.
+- `documentation/` — Diataxis Confluence-compatible `user_documentation.md` and `technical_documentation.md`.
 
 ## Code Style
-- Strict TypeScript (`strict: true`, no implicit `any`, explicit discriminated unions).
-- Plain-English analogy-driven comments explaining intent and action per `elif-comments`, paired with official `Source: https://...` URLs on framework integration calls.
-- AURA CSS variables only; no hardcoded ad-hoc UI colors, no emoji icons, no em-dashes.
+
+- Strict TypeScript (`strict: true`, no `any`, explicit discriminated unions).
+- Plain-English analogy-driven rationale comments (`elif-comments`) avoiding technical jargon in comments, plus official documentation `Source:` citations on framework boundaries.
+- Zero em-dashes (`—`), zero en-dashes (`–`), and zero emoji icons anywhere in visible UI copy or components.
+
+```typescript
+// We want to stop a dog from ever getting a hidden food trigger inside a meal mix.
+// Before we approve any food item, we inspect each piece inside it like checking every ingredient on a recipe card.
+export function checkEligibility(target: EligibilityTarget, restrictions: DogRestriction[]): EligibilityResult {
+  // ...
+}
+```
 
 ## Testing Strategy
-- **TDD (Red-Green-Refactor)** for all domain engines and offline repository logic.
-- **Database verification**: Run `supabase/migrations/*.sql` + `supabase/seed.sql` directly inside real Postgres WASM (`@electric-sql/pglite`) to verify RLS household isolation, immutable `feeding_snapshots`, idempotent `stock_transactions`, and 3-user community verification triggers.
-- **UI & Compliance**: React Testing Library flows covering consent gate, allergy blocking, auto-planning, feeding snapshots, community verification, plus mechanical checks for i18n parity and zero em-dashes/emojis.
+
+- **TDD (Red -> Green -> Refactor)** for every domain calculator, eligibility rule, nutrition aggregator, planner, offline repository, SQL migration, and compression helper.
+- **Unit tests (`tests/domain/`, `tests/lib/`)**: Pure deterministic verification of all 8 PRP v2.0 Definition of Done acceptance criteria.
+- **Database tests (`tests/db/`)**: `fake-indexeddb` tests for offline idempotent stock deduction and 90-day pruning; `@electric-sql/pglite` tests running actual `supabase/migrations/*.sql` against PostgreSQL 17.
+- **UI integration tests (`tests/ui/`)**: End-to-end React Testing Library verification of legal waiver gate, allergy blocking, auto-planning, feeding log, and community verification.
 
 ## Boundaries
-- **Always**: Validate untrusted inputs with Zod; run tests and typecheck before committing; enforce hard safety rules before any planning or shopping suggestion; compress images to <=1200px WebP/JPEG client-side.
-- **Ask first**: Creating paid cloud projects, mutating unrelated Supabase projects, destructive git operations.
-- **Never**: Commit secrets or `.env` files; treat `null` nutrient values as `0`; include `FORBIDDEN` or `CANNOT_VERIFY` items in auto-plans; alter historical `feeding_snapshots`.
 
-## Success Criteria (PRP v2.0 Section 8)
-1. Unconsented user cannot plan or log feedings until liability waiver consent is confirmed and stored in DB with version and timestamp.
-2. Updating dog age, weight, life stage, BCS/MCS, or activity dynamically recalculates energy and micronutrient targets.
-3. No auto-generated meal plan or shopping list ever contains a `FORBIDDEN` allergen or `CANNOT_VERIFY` incomplete-composition item.
-4. Changing a dog's restrictions flags affected future meal plans (`NEEDS_REVIEW`) without mutating historical feeding snapshots.
-5. Nutrition dashboard clearly displays Layer 1 micronutrient & Ca:P balances (with explicit `"unknown"` markers) and Layer 2 functional bioactive frequency alerts.
-6. New community products publish immediately as `PENDING_APPROVAL` and transition to `VERIFIED_COMMUNITY` after >=3 distinct non-author user confirmations or Admin approval.
-7. Uploaded photos are automatically compressed client-side to WebP/JPEG max 1200px before storage/upload.
-8. Offline feeding logs deduct stock via unique idempotency keys so retries or sync replays never double-deduct stock.
+- **Always**: Validate inputs with Zod at boundaries; preserve `null` as `"unknown"` (never `0`); enforce `CANNOT_VERIFY` exclusion in auto-plans; run tests & typecheck before commits; keep `IMPLEMENTATION_PLAN.md` and `CONTINUITY.md` updated.
+- **Ask first**: Creating billable cloud Supabase projects or mutating unrelated existing Supabase projects (`ChronicleCodex`, `GarageFlow`, `ObsidianGrimoire`); force-pushing or destructive resets.
+- **Never**: Commit `.env` secrets or `service_role` keys; use generative AI in nutrition/planning decisions; silently coerce unknown micronutrients to zero; double-deduct stock on offline sync retries.
+
+## Success Criteria (PRP v2.0 Definition of Done)
+
+1. User cannot plan or log feedings before accepting the versioned liability waiver consent saved to DB.
+2. Changing a dog's age, weight, life stage, BCS/MCS, or activity immediately recalculates target energy and micronutrient ranges.
+3. Auto-generated plans, optimized plans, and auto-generated shopping lists NEVER include `FORBIDDEN` allergens or `CANNOT_VERIFY` (incomplete composition) items.
+4. Adding or editing a dog restriction immediately flags conflicting future meal plans as `NEEDS_REVIEW` without altering historical `feeding_snapshots`.
+5. Nutrition dashboard displays both Layer 1 micronutrient balances (`unknown` preserved) and Layer 2 functional bioactives frequency/alerts.
+6. New community products publish immediately with `PENDING_REVIEW` badge and auto-promote to `VERIFIED` after 3 independent user confirmations or Admin approval.
+7. Uploaded dog/label/vet photos are compressed client-side (`<= 1200px` WebP/JPEG) before storage/upload.
+8. Offline feeding logs synchronize with idempotent operation keys without double-deducting freezer/fridge stock.
