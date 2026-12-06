@@ -10,6 +10,7 @@ coverage/
 *.pem
 *.key
 
+
 # Android Gradle build caches and local machine SDK pointers
 android/app/build/
 android/.gradle/
@@ -21,3 +22,4 @@ android/.cxx/
 .DS_Store
 Thumbs.db
 *.log
+*.apk
