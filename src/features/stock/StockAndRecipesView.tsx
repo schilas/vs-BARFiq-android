@@ -14,7 +14,7 @@ export function StockAndRecipesView() {
   const { db, repo, currentUser, activeHouseholdId, dogs, locale } = useAppContext();
 
   const [locationFilter, setLocationFilter] = useState<'ALL' | StorageLocationType>('ALL');
-  const [stockIngredientId, setStockIngredientId] = useState('ing-beef-chuck');
+  const [stockSourceKey, setStockSourceKey] = useState('INGREDIENT:ing-beef-chuck');
   const [stockLocType, setStockLocType] = useState<StorageLocationType>('FREEZER');
   const [stockGrams, setStockGrams] = useState('1000');
   const [stockPortions, setStockPortions] = useState('4');
@@ -42,6 +42,11 @@ export function StockAndRecipesView() {
   const [batchFeedback, setBatchFeedback] = useState<string | null>(null);
 
   const ingredients = useLiveQuery(() => db.ingredients.toArray(), [db]) ?? [];
+  const catalogItems =
+    useLiveQuery(
+      () => db.catalogItems.filter((c) => !c.mergedIntoCatalogItemId).toArray(),
+      [db],
+    ) ?? [];
   const locations =
     useLiveQuery(
       async () =>
@@ -90,23 +95,53 @@ export function StockAndRecipesView() {
       : sorted.filter((l) => l.locationType === locationFilter);
   }, [rawLots, locationFilter]);
 
+  const stockSourceOptions = useMemo(
+    () => [
+      ...ingredients.map((i) => ({
+        id: `INGREDIENT:${i.id}`,
+        label: locale === 'cs' ? i.nameCs : i.nameEn,
+        sublabel: 'BARF',
+      })),
+      ...catalogItems.map((c) => ({
+        id: `CATALOG_ITEM:${c.id}`,
+        label: `${c.brand} - ${locale === 'cs' ? c.nameCs : c.nameEn}`,
+        sublabel: c.itemType,
+      })),
+    ],
+    [ingredients, catalogItems, locale],
+  );
+
   if (!activeHouseholdId || !currentUser) {
     return null;
   }
 
   const handleAddStock = async (e: React.FormEvent) => {
     e.preventDefault();
-    const ing = ingredients.find((i) => i.id === stockIngredientId);
     const loc = locations.find((l) => l.locationType === stockLocType) ?? locations[0];
-    if (!ing || !loc) return;
+    if (!loc) return;
+
+    const [kind, refId] = stockSourceKey.split(':');
+    let label: string | null = null;
+    const refKind: 'INGREDIENT' | 'CATALOG_ITEM' =
+      kind === 'CATALOG_ITEM' ? 'CATALOG_ITEM' : 'INGREDIENT';
+
+    if (refKind === 'CATALOG_ITEM') {
+      const item = catalogItems.find((c) => c.id === refId);
+      if (!item) return;
+      label = `${item.brand} - ${locale === 'cs' ? item.nameCs : item.nameEn}`;
+    } else {
+      const ing = ingredients.find((i) => i.id === refId);
+      if (!ing) return;
+      label = locale === 'cs' ? ing.nameCs : ing.nameEn;
+    }
 
     await repo.addStockLot(currentUser.id, {
       householdId: activeHouseholdId,
       storageLocationId: loc.id,
       locationType: loc.locationType,
-      refKind: 'INGREDIENT',
-      refId: ing.id,
-      label: locale === 'cs' ? ing.nameCs : ing.nameEn,
+      refKind,
+      refId,
+      label,
       batchCode: stockBatchCode.trim() || 'S-01',
       initialGrams: Math.max(1, Number(stockGrams) || 500),
       initialPortions: Math.max(1, Number(stockPortions) || 1),
@@ -243,13 +278,10 @@ export function StockAndRecipesView() {
           <form onSubmit={handleAddStock} className="space-y-3">
             <SearchableSelect
               id="stock-ing"
-              label="Surovina"
-              options={ingredients.map((i) => ({
-                id: i.id,
-                label: locale === 'cs' ? i.nameCs : i.nameEn,
-              }))}
-              value={stockIngredientId}
-              onChange={setStockIngredientId}
+              label="Surovina / Komerční produkt"
+              options={stockSourceOptions}
+              value={stockSourceKey}
+              onChange={setStockSourceKey}
             />
 
             <div className="grid grid-cols-2 gap-2">

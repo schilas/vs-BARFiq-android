@@ -13,7 +13,7 @@ export function PlannerView() {
     useAppContext();
 
   const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [manualIngredientId, setManualIngredientId] = useState('ing-beef-chuck');
+  const [manualSourceKey, setManualSourceKey] = useState('INGREDIENT:ing-beef-chuck');
   const [manualGrams, setManualGrams] = useState('200');
   const [manualSlot, setManualSlot] = useState('1');
   const [busy, setBusy] = useState(false);
@@ -22,6 +22,26 @@ export function PlannerView() {
   const activeDogId = activeDog?.id ?? null;
 
   const ingredients = useLiveQuery(() => db.ingredients.toArray(), [db]) ?? [];
+  const catalogItems =
+    useLiveQuery(
+      () => db.catalogItems.filter((c) => !c.mergedIntoCatalogItemId).toArray(),
+      [db],
+    ) ?? [];
+  const manualSourceOptions = useMemo(
+    () => [
+      ...ingredients.map((i) => ({
+        id: `INGREDIENT:${i.id}`,
+        label: locale === 'cs' ? i.nameCs : i.nameEn,
+        sublabel: 'BARF',
+      })),
+      ...catalogItems.map((c) => ({
+        id: `CATALOG_ITEM:${c.id}`,
+        label: `${c.brand} - ${locale === 'cs' ? c.nameCs : c.nameEn}`,
+        sublabel: c.itemType,
+      })),
+    ],
+    [ingredients, catalogItems, locale],
+  );
   const planData = useLiveQuery(
     async () => {
       if (!activeDogId) {
@@ -128,17 +148,28 @@ export function PlannerView() {
 
   const handleManualAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    const ing = ingredients.find((i) => i.id === manualIngredientId);
-    if (!ing) return;
+    const [kind, refId] = manualSourceKey.split(':');
+    const refKind: 'INGREDIENT' | 'CATALOG_ITEM' =
+      kind === 'CATALOG_ITEM' ? 'CATALOG_ITEM' : 'INGREDIENT';
+    let label: string | null = null;
+    if (refKind === 'CATALOG_ITEM') {
+      const item = catalogItems.find((c) => c.id === refId);
+      if (!item) return;
+      label = `${item.brand} - ${locale === 'cs' ? item.nameCs : item.nameEn}`;
+    } else {
+      const ing = ingredients.find((i) => i.id === refId);
+      if (!ing) return;
+      label = locale === 'cs' ? ing.nameCs : ing.nameEn;
+    }
     await repo.addManualPlannedMeal(currentUser.id, {
       householdId: activeHouseholdId,
       dogId: activeDog.id,
       mealPlanId: activePlan?.id,
       plannedDate: startDate,
       mealSlot: Number(manualSlot) || 1,
-      refKind: 'INGREDIENT',
-      refId: ing.id,
-      label: locale === 'cs' ? ing.nameCs : ing.nameEn,
+      refKind,
+      refId,
+      label,
       grams: Math.max(1, Number(manualGrams) || 100),
     });
   };
@@ -289,13 +320,10 @@ export function PlannerView() {
             <form onSubmit={handleManualAdd} className="space-y-3">
               <SearchableSelect
                 id="manual-plan-ing"
-                label="Surovina"
-                options={ingredients.map((i) => ({
-                  id: i.id,
-                  label: locale === 'cs' ? i.nameCs : i.nameEn,
-                }))}
-                value={manualIngredientId}
-                onChange={setManualIngredientId}
+                label="Surovina / Komerční produkt"
+                options={manualSourceOptions}
+                value={manualSourceKey}
+                onChange={setManualSourceKey}
               />
               <div className="grid grid-cols-2 gap-2">
                 <div>
