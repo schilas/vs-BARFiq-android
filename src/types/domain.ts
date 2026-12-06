@@ -148,6 +148,7 @@ export type AllergenGroupKey =
   | 'CHICKEN'
   | 'TURKEY'
   | 'DUCK'
+  | 'OSTRICH'
   | 'BEEF'
   | 'PORK'
   | 'LAMB'
@@ -183,6 +184,7 @@ export type NutrientKey =
   | 'carbs_g'
   | 'fiber_g'
   | 'moisture_g'
+  | 'ash_g'
   | 'ca_g'
   | 'p_g'
   | 'mg_mg'
@@ -200,8 +202,13 @@ export type NutrientKey =
   | 'vit_k_mcg'
   | 'vit_b1_mg'
   | 'vit_b2_mg'
+  | 'vit_b3_mg'
+  | 'vit_b5_mg'
   | 'vit_b6_mg'
+  | 'vit_b9_mcg'
   | 'vit_b12_mcg'
+  | 'vit_c_mg'
+  | 'taurine_mg'
   | 'omega_3_mg'
   | 'omega_6_g';
 
@@ -209,7 +216,7 @@ export type NutrientProfilePer100g = Record<NutrientKey, number | null>;
 
 export interface NutrientDefinition {
   key: NutrientKey;
-  group: 'MACRO' | 'MINERAL' | 'VITAMIN' | 'FATTY_ACID';
+  group: 'MACRO' | 'MINERAL' | 'VITAMIN' | 'FATTY_ACID' | 'AMINO_ACID';
   unit: string;
   symbol: string;
   nameCs: string;
@@ -222,13 +229,14 @@ export interface NutrientDefinition {
   fediafPuppyPer1000KcalSafeMax: number | null;
 }
 
-// We track Layer 2 whole-food benefits like berries, kefir, and cartilage alongside exact minerals.
+// We track Layer 2 whole-food benefits like berries, kefir, prebiotic fiber, and cartilage alongside exact minerals.
 export type FunctionalTagKey =
   | 'ANTIOXIDANTS'
   | 'PROBIOTICS'
   | 'JOINT_COLLAGEN'
   | 'SOLUBLE_FIBER'
   | 'INSOLUBLE_FIBER'
+  | 'PREBIOTIC_FIBER'
   | 'DIGESTIVE_ENZYMES'
   | 'OMEGA_MARINE';
 
@@ -258,16 +266,19 @@ export interface Ingredient {
   id: string;
   nameCs: string;
   nameEn: string;
+  descriptionCs?: string;
+  descriptionEn?: string;
   aliases: string[];
   category: IngredientCategory;
   allergenGroups: AllergenGroupKey[];
   functionalTags: FunctionalTagKey[];
   nutrientsPer100g: NutrientProfilePer100g;
   usdaFdcId: string | null;
+  sourceRef?: string;
   isVerifiedBase: boolean;
 }
 
-export type CatalogItemType = 'BARF_MIX' | 'CANNED' | 'TREAT' | 'SUPPLEMENT';
+export type CatalogItemType = 'BARF_MIX' | 'CANNED' | 'TREAT' | 'SUPPLEMENT' | 'DRIED_BARF' | 'SIDE_DISH';
 export type VerificationStatus = 'VERIFIED' | 'PENDING_REVIEW' | 'FLAGGED';
 
 // We record each piece printed on a commercial label so vague declarations can be caught automatically.
@@ -296,9 +307,13 @@ export interface CatalogItem {
   brand: string;
   nameCs: string;
   nameEn: string;
+  descriptionCs?: string;
+  descriptionEn?: string;
   itemType: CatalogItemType;
   verificationStatus: VerificationStatus;
   activeCompositionVersionId: string;
+  isUnverifiable?: boolean;
+  sourceRef?: string;
   labelPhotoDataUrl: string | null;
   labelPhotoStoragePath: string | null;
   createdByUserId: string;

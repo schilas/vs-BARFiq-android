@@ -149,8 +149,8 @@ function inspectNode(
     const itemPath = [...path, `${item.brand} ${item.nameEn}`];
     const comp = ctx.compositionVersionsById[item.activeCompositionVersionId];
 
-    // If the composition sheet is missing, marked incomplete, or empty, we cannot verify safety.
-    if (!comp || !comp.isCompositionComplete || comp.lines.length === 0) {
+    // If the item is flagged unverifiable or its composition sheet is missing, incomplete, or empty, we cannot verify safety.
+    if (item.isUnverifiable || !comp || !comp.isCompositionComplete || comp.lines.length === 0) {
       conflicts.push({
         status: 'CANNOT_VERIFY',
         reasonCode: 'INCOMPLETE_COMPOSITION',

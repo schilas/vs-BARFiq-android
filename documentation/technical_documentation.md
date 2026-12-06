@@ -27,7 +27,9 @@ src/
     layout/AppShell.tsx           # 5-destination responsive nav + dog/sync/lang/theme bar
     ui/                           # SafetyBadge, SearchableSelect, CompressedPhotoInput
   context/AppContext.tsx          # Active user, consent guard, household, active dog, sync
-  data/                           # Breeds (37), Layer 1/2 nutrient specs, USDA + community seeds
+  data/                           # Breeds (37), Layer 1/2 nutrient specs (33/8), 78 raw staples, 69 commercial items
+scripts/
+  generate-catalog-seed.ts        # Deterministic generator for idempotent supabase/seed.sql
   db/
     barfiqDb.ts                   # Dexie 4 schema & indexes
     repositories.ts               # Offline-first repositories + consent & role enforcement
@@ -47,7 +49,9 @@ src/
   validation/schemas.ts           # Zod boundary validation schemas
 supabase/
   config.toml
-  migrations/20261202000001_barfiq_schema.sql
+  migrations/
+    20261202000001_barfiq_schema.sql
+    20261202000002_catalog_nutrients_extension.sql
   seed.sql
 android/                          # Synced Capacitor 7 native Android project
 ```
@@ -70,16 +74,16 @@ android/                          # Synced Capacitor 7 native Android project
 
 Hard rules enforced across the engine:
 
-1. **Allergen & Intolerance Blocking (`FORBIDDEN`):** Matches exact ingredient IDs, aliases, and parent allergen groups (`POULTRY`, `BEEF`, `PORK`, `LAMB`, `FISH`, `DAIRY`, `EGG`, `GRAIN`, `SOY`, `LEGUME`).
-2. **Incomplete Composition Wall (`CANNOT_VERIFY`):** Triggered whenever `isCompositionComplete === false`, a commercial product has zero lines, an unmapped line lacks an ingredient reference, or label text contains generic derivative keywords (`živočišné deriváty`, `vedlejší produkty`, `animal derivatives`, `meat by-products`).
+1. **Allergen & Intolerance Blocking (`FORBIDDEN`):** Matches exact ingredient IDs, aliases, and parent allergen groups (17 groups including `POULTRY`, `BEEF`, `PORK`, `LAMB`, `VENISON`, `RABBIT`, `OSTRICH`, `FISH`, `DAIRY`, `EGG`, `GRAINS`, `SOY`, `LEGUMES`).
+2. **Incomplete Composition Wall (`CANNOT_VERIFY`):** Triggered whenever `item.isUnverifiable === true`, `isCompositionComplete === false`, a commercial product has zero lines, an unmapped line lacks an ingredient reference, or label text contains generic derivative keywords (`živočišné deriváty`, `vedlejší produkty`, `animal derivatives`, `meat by-products`).
 3. **Worst-Case Precedence:** `FORBIDDEN` > `CANNOT_VERIFY` > `PREFERENCE_ONLY` > `SUITABLE`.
 4. **Hard Auto-Plan Exclusion:** `canAutoPlan` is `true` only for `SUITABLE` and `PREFERENCE_ONLY`. Neither `FORBIDDEN` nor `CANNOT_VERIFY` can ever enter `generateWeeklyPlan`, `optimizeMealPlan`, or `generateShoppingListFromPlan`.
 5. **Plan Re-Evaluation:** `evaluatePlansAfterRestrictionChange` flags future `meal_plans` (`NEEDS_REVIEW`) and specific `planned_meals` whenever restrictions change, without mutating historical `feeding_snapshots`.
 
 ### Two-Layer Nutrition System
 
-- **Layer 1 (`src/domain/nutritionEngine.ts`):** Aggregates known quantitative values for Ca, P, Mg, K, Na, Fe, Zn, Cu, Mn, I, Se, Vitamins A/D/E/K/B1/B2/B6/B12, and Omega 3/6. Missing values are strictly `null` (`unknown`). Each aggregated nutrient tracks `knownTotal`, `hasUnknownSources`, and `isCompletelyUnknown` so unknown measurements are never coerced into `0`.
-- **Layer 2 (`src/domain/functionalTracker.ts`):** Counts servings of `ANTIOXIDANTS`, `PROBIOTICS`, `JOINT_COLLAGEN`, `SOLUBLE_FIBER`, `INSOLUBLE_FIBER`, `DIGESTIVE_ENZYMES`, and `OMEGA_MARINE` across configurable 7/14/30-day windows and emits alerts for missing groups.
+- **Layer 1 (`src/domain/nutritionEngine.ts`):** Aggregates known quantitative values across 33 nutrients: energy, protein, fat, carbs, fiber, moisture, ash, Ca, P, Mg, K, Na, Fe, Zn, Cu, Mn, I, Se, Vitamins A/D/E/K/B1/B2/B3/B5/B6/B9/B12/C, taurine, and Omega 3/6. Missing values are strictly `null` (`unknown`). Each aggregated nutrient tracks `knownTotal`, `hasUnknownSources`, and `isCompletelyUnknown` so unknown measurements are never coerced into `0`.
+- **Layer 2 (`src/domain/functionalTracker.ts`):** Counts servings of 8 bioactive functional tags (`ANTIOXIDANTS`, `PROBIOTICS`, `JOINT_COLLAGEN`, `SOLUBLE_FIBER`, `INSOLUBLE_FIBER`, `PREBIOTIC_FIBER`, `DIGESTIVE_ENZYMES`, `OMEGA_MARINE`) across configurable 7/14/30-day windows and emits alerts for missing groups.
 
 ## Offline-First Persistence and Cloud Sync
 
@@ -103,7 +107,7 @@ Before any avatar, product label photo, or veterinary attachment is saved locall
 - RPC `apply_idempotent_stock_deduction` enforces server-side idempotency on `stock_transactions.idempotency_key`.
 - Verified end-to-end against real PostgreSQL 17 WASM via `@electric-sql/pglite` in `tests/db/postgresSchema.test.ts`.
 
-> **Note:** During environment setup, the Supabase MCP server was queried (`list_projects`, `get_project`). Because the workspace-supplied identifier `e44765f0-26bb-4efc-9e0b-2f21f28eb682` is a 36-character UUID rather than a 20-character Supabase project ref (and existing org projects belong to unrelated apps), migrations were validated locally via PostgreSQL 17 WASM (`@electric-sql/pglite`) and runtime Supabase URL + Publishable Key configuration was built into the app UI and `.env.example`.
+> **Note:** The live `BARFiq` Supabase project (`https://zsqaekkbzlofsrlteoav.supabase.co`, ref `zsqaekkbzlofsrlteoav`, organization `xmbtasqlcfoxgjhsduvc`, region `eu-west-1`, PostgreSQL 17.12) is provisioned and connected via the `supabase_mcp` server. All migrations (`barfiq_initial_schema`, `barfiq_security_and_fk_indexes`, `catalog_nutrients_extension`) and full idempotent seeds (`supabase/seed.sql`, generated by `scripts/generate-catalog-seed.ts`) are applied and verified: 34 public tables with RLS enabled, `barfiq-media` storage bucket, 17 allergen groups, 37 breeds, 33 nutrients, 66 FEDIAF reference rules, 8 functional tags, 78 bilingual raw BARF staples (1,817 verified USDA nutrient rows; unmeasured values kept `null`), and 69 commercial catalog items (66 imported from `seznam_barf_potravin_pro_import_do_barfiq.md`; 62 flagged `is_unverifiable = true`). Local development reads the URL and modern publishable key from gitignored `.env.local`.
 
 > **Note:** The DeepL MCP server was also checked and returned a corporate Zscaler network interstitial. Per PRP v2.0 Section 1 and Section 5, Czech (`cs.json`) and English (`en.json`) localization bundles are maintained directly in-repo and guarded by automated recursive key-parity tests (`tests/lib/i18n.test.ts`).
 
@@ -152,3 +156,5 @@ Apply `supabase/migrations/20261202000001_barfiq_schema.sql` and `supabase/seed.
 | Version | Date (YYYY-MM-DD) | Author / Contributor | Description of Changes |
 | :--- | :--- | :--- | :--- |
 | 1.0.0 | 2026-12-02 | Vojtech Sildberger | Initial technical architecture, deterministic engines, RLS schema, and Capacitor build documentation |
+| 1.0.1 | 2026-12-02 | Vojtech Sildberger | Applied and verified BARFiq schema migrations, FK indexes, and reference seeds on live Supabase project `zsqaekkbzlofsrlteoav` |
+| 1.1.0 | 2026-12-03 | Vojtech Sildberger | Extended BARF catalog schema (`20261202000002_catalog_nutrients_extension.sql`), added 33-nutrient/8-tag dictionary, seeded 78 raw staples + 69 commercial items (62 unverifiable) idempotently on live Supabase and Dexie |

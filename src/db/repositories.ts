@@ -125,29 +125,15 @@ export class BarfiqRepository {
     this.db = database;
   }
 
-  // We stock the local offline shelves once with breeds, USDA ingredients, commercial examples, and community recipes.
+  // We idempotently top up the local offline shelves with breeds, USDA staples, commercial items, and community recipes.
+  // Because each reference record carries a stable ID, repeating this step updates defaults without creating duplicates or touching user data.
   async ensureReferenceDataSeeded(): Promise<void> {
-    const breedCount = await this.db.dogBreeds.count();
-    if (breedCount === 0) {
-      await this.db.dogBreeds.bulkPut(DOG_BREEDS);
-    }
-
-    const ingCount = await this.db.ingredients.count();
-    if (ingCount === 0) {
-      await this.db.ingredients.bulkPut(SEED_INGREDIENTS);
-    }
-
-    const catCount = await this.db.catalogItems.count();
-    if (catCount === 0) {
-      await this.db.catalogItems.bulkPut(SEED_CATALOG_ITEMS);
-      await this.db.productCompositionVersions.bulkPut(SEED_COMPOSITION_VERSIONS);
-    }
-
-    const recCount = await this.db.recipes.count();
-    if (recCount === 0) {
-      await this.db.recipes.bulkPut(SEED_COMMUNITY_RECIPES);
-      await this.db.recipeVersions.bulkPut(SEED_COMMUNITY_RECIPE_VERSIONS);
-    }
+    await this.db.dogBreeds.bulkPut(DOG_BREEDS);
+    await this.db.ingredients.bulkPut(SEED_INGREDIENTS);
+    await this.db.catalogItems.bulkPut(SEED_CATALOG_ITEMS);
+    await this.db.productCompositionVersions.bulkPut(SEED_COMPOSITION_VERSIONS);
+    await this.db.recipes.bulkPut(SEED_COMMUNITY_RECIPES);
+    await this.db.recipeVersions.bulkPut(SEED_COMMUNITY_RECIPE_VERSIONS);
   }
 
   // We record an offline mutation in the outbound sync tray using an idempotency key so duplicates never stack up.

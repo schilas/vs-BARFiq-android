@@ -10,6 +10,11 @@ import type {
   RecipeVersion,
 } from '../types/domain';
 import { ALL_NUTRIENT_KEYS } from './nutrients';
+import { EXTRA_RAW_STAPLES } from './barfRawStaples';
+import {
+  IMPORTED_CATALOG_ITEMS,
+  IMPORTED_COMPOSITION_VERSIONS,
+} from './barfImportCatalog';
 
 // We start every nutrition sheet with every slot set to unknown (null) and only fill verified measurements.
 export function createNutrientProfile(
@@ -1115,7 +1120,7 @@ export const SEED_INGREDIENTS: Ingredient[] = [
     aliases: ['dýně', 'hokaido', 'pumpkin'],
     category: 'VEGETABLE',
     allergenGroups: [],
-    functionalTags: ['SOLUBLE_FIBER', 'ANTIOXIDANTS'],
+    functionalTags: ['SOLUBLE_FIBER', 'PREBIOTIC_FIBER', 'ANTIOXIDANTS'],
     usdaFdcId: '168448',
     isVerifiedBase: true,
     nutrientsPer100g: createNutrientProfile({
@@ -1596,7 +1601,7 @@ export const SEED_INGREDIENTS: Ingredient[] = [
     aliases: ['psyllium', 'vláknina'],
     category: 'SUPPLEMENT',
     allergenGroups: [],
-    functionalTags: ['SOLUBLE_FIBER'],
+    functionalTags: ['SOLUBLE_FIBER', 'PREBIOTIC_FIBER'],
     usdaFdcId: null,
     isVerifiedBase: true,
     nutrientsPer100g: createNutrientProfile({
@@ -1749,6 +1754,7 @@ export const SEED_INGREDIENTS: Ingredient[] = [
       omega_6_g: 0.01,
     }),
   },
+  ...EXTRA_RAW_STAPLES,
 ];
 
 export const SEED_INGREDIENTS_BY_ID: Record<string, Ingredient> = Object.fromEntries(
@@ -1812,6 +1818,7 @@ export const SEED_CATALOG_ITEMS: CatalogItem[] = [
     updatedAt: '2026-11-20T12:00:00Z',
     syncStatus: 'SYNCED',
   },
+  ...IMPORTED_CATALOG_ITEMS,
 ];
 
 export const SEED_COMPOSITION_VERSIONS: ProductCompositionVersion[] = [
@@ -1961,6 +1968,7 @@ export const SEED_COMPOSITION_VERSIONS: ProductCompositionVersion[] = [
     createdByUserId: 'community-user-2',
     createdAt: '2026-11-20T12:00:00Z',
   },
+  ...IMPORTED_COMPOSITION_VERSIONS,
 ];
 
 // We seed two public community BARF recipes so users can browse the gallery with live dog eligibility badges.

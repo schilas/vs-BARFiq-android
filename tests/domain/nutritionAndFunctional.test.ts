@@ -98,6 +98,39 @@ describe('Layer 1 quantitative nutritionEngine (unknown !== 0)', () => {
     expect(balance.caToPRatioStatus).toBe('OPTIMAL');
     expect(balance.nutrients.ca_g.status).not.toBe('UNKNOWN');
   });
+
+  it('tracks extended vitamins, ash, taurine, and preserves null (unknown) on unmeasured staples and imported mixes', () => {
+    const ctx = {
+      ingredientsById,
+      catalogItemsById,
+      compositionVersionsById,
+      recipeVersionsById: {},
+      stockLotsById: {},
+    };
+
+    // Pork heart has verified USDA B3, B5, B9, C, ash, and taurine readings.
+    const heartSummary = aggregateMealNutrients(
+      [{ refKind: 'INGREDIENT', refId: 'ing-pork-heart', grams: 100 }],
+      ctx,
+    );
+    expect(heartSummary.nutrients.ash_g.knownTotal).toBeCloseTo(1.0, 1);
+    expect(heartSummary.nutrients.vit_b3_mg.knownTotal).toBeCloseTo(6.76, 2);
+    expect(heartSummary.nutrients.vit_b5_mg.knownTotal).toBeCloseTo(2.52, 2);
+    expect(heartSummary.nutrients.vit_b9_mcg.knownTotal).toBeCloseTo(4, 1);
+    expect(heartSummary.nutrients.vit_c_mg.knownTotal).toBeCloseTo(5.3, 1);
+    expect(heartSummary.nutrients.taurine_mg.knownTotal).toBeCloseTo(200, 1);
+    // Vitamin D is not published for pork heart -> MUST remain completely unknown!
+    expect(heartSummary.nutrients.vit_d_iu.isCompletelyUnknown).toBe(true);
+
+    // Imported commercial mix without manufacturer lab specs MUST keep all nutrients unknown (never 0).
+    const mixSummary = aggregateMealNutrients(
+      [{ refKind: 'CATALOG_ITEM', refId: 'cat-imp-paex-kuh-komplet', grams: 200 }],
+      ctx,
+    );
+    expect(mixSummary.nutrients.energy_kcal.isCompletelyUnknown).toBe(true);
+    expect(mixSummary.nutrients.ca_g.isCompletelyUnknown).toBe(true);
+    expect(mixSummary.nutrients.protein_g.isCompletelyUnknown).toBe(true);
+  });
 });
 
 describe('Layer 2 functionalTracker', () => {

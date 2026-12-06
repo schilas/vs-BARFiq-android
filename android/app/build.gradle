@@ -7,8 +7,8 @@ android {
         applicationId "app.barfiq.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 210
+        versionName "2.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -43,6 +43,26 @@ dependencies {
 }
 
 apply from: 'capacitor.build.gradle'
+
+// We copy the freshly built debug APK into the workspace root with the version stamp so it is easy to find and install.
+tasks.register('copyDebugApkToRoot') {
+    doLast {
+        def apkFile = layout.buildDirectory.file('outputs/apk/debug/app-debug.apk').get().asFile
+        if (apkFile.exists()) {
+            apkFile.withInputStream { input ->
+                new File(rootProject.file('..'), "BARFiq-v${android.defaultConfig.versionName}.apk").withOutputStream { output ->
+                    output << input
+                }
+            }
+        }
+    }
+}
+
+tasks.configureEach { task ->
+    if (task.name == 'assembleDebug') {
+        task.finalizedBy('copyDebugApkToRoot')
+    }
+}
 
 try {
     def servicesJSON = file('google-services.json')

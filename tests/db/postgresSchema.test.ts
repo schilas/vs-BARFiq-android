@@ -10,6 +10,10 @@ const migrationSql = readFileSync(
   resolve(process.cwd(), 'supabase/migrations/20261202000001_barfiq_schema.sql'),
   'utf8',
 );
+const catalogExtMigrationSql = readFileSync(
+  resolve(process.cwd(), 'supabase/migrations/20261202000002_catalog_nutrients_extension.sql'),
+  'utf8',
+);
 const seedSql = readFileSync(resolve(process.cwd(), 'supabase/seed.sql'), 'utf8');
 
 describe('Supabase PostgreSQL 17 schema, triggers, and RLS verification', () => {
@@ -33,7 +37,53 @@ describe('Supabase PostgreSQL 17 schema, triggers, and RLS verification', () => 
     `);
 
     await pg.exec(migrationSql);
+    await pg.exec(catalogExtMigrationSql);
     await pg.exec(seedSql);
+
+    // Capture row counts after first seed, then re-run seedSql to prove 100% idempotency (zero duplicates).
+    const countsFirst = await pg.query<{
+      allergens: string;
+      breeds: string;
+      nutrients: string;
+      tags: string;
+      ingredients: string;
+      catalog_items: string;
+      unverifiable: string;
+    }>(`
+      select
+        (select count(*) from public.allergen_groups) as allergens,
+        (select count(*) from public.dog_breeds) as breeds,
+        (select count(*) from public.nutrients) as nutrients,
+        (select count(*) from public.functional_tags) as tags,
+        (select count(*) from public.ingredients) as ingredients,
+        (select count(*) from public.catalog_items) as catalog_items,
+        (select count(*) from public.catalog_items where is_unverifiable = true) as unverifiable;
+    `);
+    await pg.exec(seedSql);
+    const countsSecond = await pg.query<{
+      allergens: string;
+      breeds: string;
+      nutrients: string;
+      tags: string;
+      ingredients: string;
+      catalog_items: string;
+      unverifiable: string;
+    }>(`
+      select
+        (select count(*) from public.allergen_groups) as allergens,
+        (select count(*) from public.dog_breeds) as breeds,
+        (select count(*) from public.nutrients) as nutrients,
+        (select count(*) from public.functional_tags) as tags,
+        (select count(*) from public.ingredients) as ingredients,
+        (select count(*) from public.catalog_items) as catalog_items,
+        (select count(*) from public.catalog_items where is_unverifiable = true) as unverifiable;
+    `);
+    expect(countsSecond.rows[0]).toEqual(countsFirst.rows[0]);
+    expect(Number(countsSecond.rows[0].nutrients)).toBeGreaterThanOrEqual(33);
+    expect(Number(countsSecond.rows[0].tags)).toBeGreaterThanOrEqual(8);
+    expect(Number(countsSecond.rows[0].ingredients)).toBeGreaterThanOrEqual(60);
+    expect(Number(countsSecond.rows[0].catalog_items)).toBeGreaterThanOrEqual(65);
+    expect(Number(countsSecond.rows[0].unverifiable)).toBeGreaterThanOrEqual(55);
 
     // 1. Every public table must have Row-Level Security enabled.
     const rlsCheck = await pg.query<{ relname: string; relrowsecurity: boolean }>(`

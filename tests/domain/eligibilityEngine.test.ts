@@ -217,4 +217,46 @@ describe('eligibilityEngine recursive safety constraints', () => {
     expect(evaluation.flaggedMealIds).toEqual(['pm-future']);
     expect(evaluation.flaggedMealIds).not.toContain('pm-past');
   });
+
+  it('flags incomplete imported mixes as CANNOT_VERIFY while still blocking disclosed allergens as FORBIDDEN', () => {
+    const ctx = buildContext();
+
+    // Unspecified species & incomplete mixes must be CANNOT_VERIFY even with zero dog restrictions.
+    for (const id of [
+      'cat-imp-droby-a-orez-special',
+      'cat-imp-hotovka-zverinovy-mix',
+      'cat-imp-zverina-complete-barf-suseny',
+      'cat-imp-paex-fertig-barf',
+    ]) {
+      const verdict = checkEligibility('CATALOG_ITEM', id, [], ctx);
+      expect(verdict.status, `${id} must be CANNOT_VERIFY`).toBe('CANNOT_VERIFY');
+      expect(verdict.canAutoPlan).toBe(false);
+    }
+
+    // Disclosed species inside incomplete mixes must escalate to FORBIDDEN for allergic dogs.
+    const poultryBan = [makeRestriction({ allergenGroup: 'POULTRY' })];
+    expect(checkEligibility('CATALOG_ITEM', 'cat-imp-kralik-s-kurecim-mlet', poultryBan, ctx).status).toBe(
+      'FORBIDDEN',
+    );
+    expect(checkEligibility('CATALOG_ITEM', 'cat-imp-hotovka-vepr-a-kure', poultryBan, ctx).status).toBe(
+      'FORBIDDEN',
+    );
+
+    const grainBan = [makeRestriction({ allergenGroup: 'GRAINS' })];
+    expect(checkEligibility('CATALOG_ITEM', 'cat-imp-zelenina-s-ryzi-mix', grainBan, ctx).status).toBe(
+      'FORBIDDEN',
+    );
+
+    const ostrichBan = [makeRestriction({ allergenGroup: 'OSTRICH' })];
+    expect(checkEligibility('INGREDIENT', 'ing-ostrich-muscle', ostrichBan, ctx).status).toBe('FORBIDDEN');
+
+    // Explicitly 100%-disclosed mixes are SUITABLE when clean, and FORBIDDEN when allergen matches.
+    expect(checkEligibility('CATALOG_ITEM', 'cat-imp-konzerva-hovezi-s-drstkami', poultryBan, ctx).status).toBe(
+      'SUITABLE',
+    );
+    expect(checkEligibility('CATALOG_ITEM', 'cat-imp-kachna-cela-mleta', [], ctx).status).toBe('SUITABLE');
+    expect(checkEligibility('CATALOG_ITEM', 'cat-imp-kachna-cela-mleta', poultryBan, ctx).status).toBe(
+      'FORBIDDEN',
+    );
+  });
 });
