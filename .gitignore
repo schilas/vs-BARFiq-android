@@ -23,3 +23,6 @@ android/.cxx/
 Thumbs.db
 *.log
 *.apk
+
+# Local generated knowledge graph outputs
+graphify-out/
