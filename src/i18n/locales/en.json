@@ -127,7 +127,10 @@
     "manualPricePlaceholder": "Price",
     "totalManualCost": "Total entered prices",
     "purchased": "Purchased",
-    "rotationActiveBanner": "Intelligent rotation (1-5 days): recently fed proteins deprioritized for variety: {{proteins}}"
+    "rotationActiveBanner": "Intelligent rotation (1-5 days): recently fed proteins deprioritized for variety: {{proteins}}",
+    "strictInventoryOnlyLabel": "Inventory only (ILP)",
+    "activeLocksSummary": "Active stock reservation locks: {{count}} allocations ({{grams}} g protected from double-booking)",
+    "releaseLocksCta": "Release locks ({{grams}} g)"
   },
   "stock": {
     "title": "Home Stock & Batch Production",
@@ -150,7 +153,8 @@
     "produceBatchCta": "Store batch in stock",
     "recipeNameLabel": "Recipe name",
     "actualYieldLabel": "Actual batch yield weight (g)",
-    "noStock": "Stock is empty. Add a stock lot or produce a freezer batch from a recipe."
+    "noStock": "Stock is empty. Add a stock lot or produce a freezer batch from a recipe.",
+    "availableVsReserved": "Available: {{available}} g | Reserved: {{reserved}} g"
   },
   "dogs": {
     "title": "Dog Profiles & Health Journal",

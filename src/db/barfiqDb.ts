@@ -26,6 +26,7 @@ import type {
   ShoppingItem,
   ShoppingList,
   StockLot,
+  StockReservation,
   StockTransaction,
   StorageLocation,
   SyncQueueItem,
@@ -56,6 +57,7 @@ export type BarfiqDatabase = Dexie & {
   feedingSnapshots: EntityTable<FeedingSnapshot, 'id'>;
   storageLocations: EntityTable<StorageLocation, 'id'>;
   stockLots: EntityTable<StockLot, 'id'>;
+  stockReservations: EntityTable<StockReservation, 'id'>;
   stockTransactions: EntityTable<StockTransaction, 'id'>;
   shoppingLists: EntityTable<ShoppingList, 'id'>;
   shoppingItems: EntityTable<ShoppingItem, 'id'>;
@@ -97,6 +99,11 @@ export function createBarfiqDatabase(dbName: string = 'BARFiqOfflineDB'): Barfiq
     weightRecords: '&id, householdId, dogId, recordedAt, syncStatus',
     healthEvents: '&id, householdId, dogId, eventType, occurredAt, syncStatus',
     syncQueue: '&id, &idempotencyKey, entityTable, createdAt',
+  });
+
+  // Version 2 adds real-time stock reservation locks so multi-dog and multi-plan schedules never double-book stock.
+  db.version(2).stores({
+    stockReservations: '&id, &lockToken, householdId, stockLotId, mealPlanId, dogId, status',
   });
 
   // We place tamper-proof wax seals on historical feeding snapshots and version records so past data can never be rewritten.

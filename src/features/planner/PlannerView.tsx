@@ -1,7 +1,7 @@
 // We build safe weekly BARF menus (manual, auto-generated, optimized) and stock-deducted shopping lists with optional prices.
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlertTriangle, CalendarCheck, ShoppingCart, Sparkles, Wrench } from 'lucide-react';
+import { AlertTriangle, CalendarCheck, Lock, ShoppingCart, Sparkles, Unlock, Wrench } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { SafetyBadge } from '../../components/ui/SafetyBadge';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
@@ -18,6 +18,7 @@ export function PlannerView() {
   const [manualSourceKey, setManualSourceKey] = useState('INGREDIENT:ing-beef-chuck');
   const [manualGrams, setManualGrams] = useState('200');
   const [manualSlot, setManualSlot] = useState('1');
+  const [strictInventoryOnly, setStrictInventoryOnly] = useState(false);
   const [busy, setBusy] = useState(false);
 
   // We pull each active plan together with its meals in one trip so the screen updates smoothly without extra redraws.
@@ -83,6 +84,24 @@ export function PlannerView() {
 
   const activePlan = planData?.activePlan ?? null;
   const plannedMeals = planData?.plannedMeals ?? [];
+  const activePlanId = activePlan?.id ?? null;
+
+  const activePlanReservations =
+    useLiveQuery(
+      async () =>
+        activePlanId
+          ? await db.stockReservations
+              .where('mealPlanId')
+              .equals(activePlanId)
+              .filter((r) => r.status === 'ACTIVE')
+              .toArray()
+          : [],
+      [db, activePlanId],
+    ) ?? [];
+  const totalReservedGrams = useMemo(
+    () => Math.round(activePlanReservations.reduce((sum, r) => sum + r.reservedGrams, 0)),
+    [activePlanReservations],
+  );
 
   // We fetch the newest shopping list and all of its items in one combined pantry check.
   const shoppingData = useLiveQuery(
@@ -139,7 +158,19 @@ export function PlannerView() {
   const handleAutoGenerate = async () => {
     setBusy(true);
     try {
-      await repo.generateAndSaveWeeklyPlan(currentUser.id, activeDog.id, startDate, 7);
+      await repo.generateAndSaveWeeklyPlan(currentUser.id, activeDog.id, startDate, 7, {
+        strictInventoryOnly,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReleaseLocks = async () => {
+    if (!activePlan) return;
+    setBusy(true);
+    try {
+      await repo.releasePlanReservations(currentUser.id, activePlan.id);
     } finally {
       setBusy(false);
     }
@@ -228,6 +259,16 @@ export function PlannerView() {
               />
             </div>
 
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium">
+              <input
+                type="checkbox"
+                checked={strictInventoryOnly}
+                onChange={(e) => setStrictInventoryOnly(e.target.checked)}
+                className="h-4 w-4 accent-[#0A5E4E]"
+              />
+              <span>{t('planner.strictInventoryOnlyLabel')}</span>
+            </label>
+
             <button
               type="button"
               disabled={busy}
@@ -258,10 +299,36 @@ export function PlannerView() {
                   <ShoppingCart size={16} aria-hidden="true" />
                   <span>{t('planner.generateShoppingCta')}</span>
                 </button>
+                {activePlanReservations.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleReleaseLocks()}
+                    className="aura-btn-secondary"
+                  >
+                    <Unlock size={16} aria-hidden="true" />
+                    <span>{t('planner.releaseLocksCta', { grams: totalReservedGrams })}</span>
+                  </button>
+                )}
               </>
             )}
           </div>
         </div>
+
+        {activePlanReservations.length > 0 && (
+          <div
+            className="mt-3 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium"
+            style={{ borderColor: 'var(--aura-phthalo)', backgroundColor: 'var(--bg-elevated)' }}
+          >
+            <Lock size={14} aria-hidden="true" />
+            <span>
+              {t('planner.activeLocksSummary', {
+                count: activePlanReservations.length,
+                grams: totalReservedGrams,
+              })}
+            </span>
+          </div>
+        )}
 
         {activePlan?.status === 'NEEDS_REVIEW' && (
           <div

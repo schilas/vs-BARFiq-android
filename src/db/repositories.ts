@@ -15,6 +15,7 @@ import {
   evaluatePlansAfterRestrictionChange,
   type EligibilityCatalogContext,
 } from '../domain/eligibilityEngine';
+import { computeAvailableStockGrams } from '../domain/ilpSolver';
 import {
   generateShoppingListFromPlan,
   generateWeeklyPlan,
@@ -58,6 +59,7 @@ import {
   type ShoppingItem,
   type ShoppingList,
   type StockLot,
+  type StockReservation,
   type StorageLocation,
   type StorageLocationType,
   type UserLegalConsent,
@@ -663,6 +665,126 @@ export class BarfiqRepository {
     return lot;
   }
 
+  // We query household stock together with active reservation locks so planners see exact unreserved grams.
+  async getUnreservedStockLots(
+    householdId: string,
+  ): Promise<Array<{ lot: StockLot; reservedGrams: number; availableGrams: number }>> {
+    const [lots, activeReservations] = await Promise.all([
+      this.db.stockLots
+        .where('householdId')
+        .equals(householdId)
+        .filter((l) => l.remainingGrams > 0)
+        .toArray(),
+      this.db.stockReservations
+        .where('householdId')
+        .equals(householdId)
+        .filter((r) => r.status === 'ACTIVE')
+        .toArray(),
+    ]);
+
+    return lots.map((lot) => {
+      const availableGrams = computeAvailableStockGrams(lot, activeReservations);
+      const reservedGrams = Math.max(0, Math.round((lot.remainingGrams - availableGrams) * 10) / 10);
+      return { lot, reservedGrams, availableGrams };
+    });
+  }
+
+  // We place an atomic real-time lock on a stock pack, rejecting any attempt to reserve past AvailableStock.
+  async reserveStockLotManually(
+    actorUserId: string,
+    input: {
+      householdId: string;
+      stockLotId: string;
+      mealPlanId: string;
+      plannedMealId?: string | null;
+      dogId: string;
+      grams: number;
+      lockToken?: string;
+    },
+  ): Promise<StockReservation> {
+    await this.requireLegalConsent(actorUserId);
+    await this.requireHouseholdRole(input.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const grams = Math.round(input.grams * 10) / 10;
+    if (grams <= 0) {
+      throw new Error('Rezervované množství musí být kladné.');
+    }
+
+    const ts = nowIso();
+    const lockToken = input.lockToken ?? `lock:${input.mealPlanId}:${input.stockLotId}:${Date.now()}`;
+    let created!: StockReservation;
+
+    await this.db.transaction(
+      'rw',
+      [this.db.stockLots, this.db.stockReservations, this.db.syncQueue],
+      async () => {
+        const lot = await this.db.stockLots.get(input.stockLotId);
+        if (!lot || lot.householdId !== input.householdId) {
+          throw new Error('Skladová šarže nebyla nalezena.');
+        }
+        const activeLocks = await this.db.stockReservations
+          .where('stockLotId')
+          .equals(lot.id)
+          .filter((r) => r.status === 'ACTIVE')
+          .toArray();
+
+        const available = computeAvailableStockGrams(lot, activeLocks);
+        if (grams > available + 1e-6) {
+          throw new Error(
+            `STOCK_RESERVATION_CONFLICT: Požadováno ${grams} g, ale k dispozici je pouze ${available} g bez rezervace.`,
+          );
+        }
+
+        const exp = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+        created = {
+          id: makeId('sres'),
+          householdId: input.householdId,
+          stockLotId: lot.id,
+          mealPlanId: input.mealPlanId,
+          plannedMealId: input.plannedMealId ?? null,
+          dogId: input.dogId,
+          reservedGrams: grams,
+          status: 'ACTIVE',
+          lockToken,
+          createdAt: ts,
+          expiresAt: exp,
+          syncStatus: 'PENDING_UPLOAD',
+        };
+        await this.db.stockReservations.add(created);
+        await this.enqueueSync('stock_reservations', created.id, 'UPSERT', created, lockToken);
+      },
+    );
+
+    return created;
+  }
+
+  // We free every active stock lock held by a meal plan so other dogs or new schedules can immediately use those packs.
+  async releasePlanReservations(actorUserId: string, mealPlanId: string): Promise<number> {
+    await this.requireLegalConsent(actorUserId);
+    const plan = await this.db.mealPlans.get(mealPlanId);
+    if (!plan) {
+      return 0;
+    }
+    await this.requireHouseholdRole(plan.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const active = await this.db.stockReservations
+      .where('mealPlanId')
+      .equals(mealPlanId)
+      .filter((r) => r.status === 'ACTIVE')
+      .toArray();
+
+    await this.db.transaction('rw', [this.db.stockReservations], async () => {
+      for (const lock of active) {
+        await this.db.stockReservations.update(lock.id, {
+          status: 'RELEASED',
+          syncStatus: 'PENDING_UPLOAD',
+        });
+      }
+    });
+
+    return active.length;
+  }
+
   async createRecipe(
     actorUserId: string,
     input: {
@@ -954,6 +1076,7 @@ export class BarfiqRepository {
         this.db.feedingEvents,
         this.db.feedingSnapshots,
         this.db.stockLots,
+        this.db.stockReservations,
         this.db.stockTransactions,
         this.db.syncQueue,
       ],
@@ -1010,6 +1133,30 @@ export class BarfiqRepository {
             syncStatus: 'PENDING_UPLOAD',
           });
 
+          // Automatically settle matching active reservation locks for this dog and stock lot as consumed.
+          let gramsToSettle = item.grams;
+          const matchingLocks = await this.db.stockReservations
+            .where('stockLotId')
+            .equals(lot.id)
+            .filter((r) => r.status === 'ACTIVE' && r.dogId === input.dogId)
+            .toArray();
+          for (const lock of matchingLocks) {
+            if (gramsToSettle <= 0) break;
+            if (lock.reservedGrams <= gramsToSettle) {
+              gramsToSettle -= lock.reservedGrams;
+              await this.db.stockReservations.update(lock.id, {
+                status: 'CONSUMED',
+                syncStatus: 'PENDING_UPLOAD',
+              });
+            } else {
+              await this.db.stockReservations.update(lock.id, {
+                reservedGrams: Math.round((lock.reservedGrams - gramsToSettle) * 10) / 10,
+                syncStatus: 'PENDING_UPLOAD',
+              });
+              gramsToSettle = 0;
+            }
+          }
+
           await this.enqueueSync(
             'stock_transactions',
             lot.id,
@@ -1043,7 +1190,8 @@ export class BarfiqRepository {
     dogId: string,
     startDate: string,
     days: number = 7,
-  ): Promise<{ plan: MealPlan; meals: PlannedMeal[] }> {
+    options?: { strictInventoryOnly?: boolean },
+  ): Promise<{ plan: MealPlan; meals: PlannedMeal[]; reservations: StockReservation[] }> {
     await this.requireLegalConsent(actorUserId);
     const dog = await this.db.dogs.get(dogId);
     if (!dog) {
@@ -1051,34 +1199,104 @@ export class BarfiqRepository {
     }
     await this.requireHouseholdRole(dog.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
 
-    const [restrictions, stockLots, recentSnapshots, ctx] = await Promise.all([
+    const [restrictions, recentSnapshots, ctx] = await Promise.all([
       this.db.dogRestrictions.where('dogId').equals(dogId).toArray(),
-      this.db.stockLots.where('householdId').equals(dog.householdId).toArray(),
       this.db.feedingSnapshots.where('dogId').equals(dogId).toArray(),
       this.buildEligibilityContext(dog.householdId),
     ]);
 
     const targets = calculateDogNutritionalNeeds(dog, startDate);
     const planId = makeId('plan');
-    const generated = generateWeeklyPlan({
-      dog,
-      targets,
-      restrictions,
-      stockLots,
-      recentSnapshots,
-      ctx,
-      startDate,
-      days,
-      planId,
-    });
+    let generated!: ReturnType<typeof generateWeeklyPlan>;
+    const createdReservations: StockReservation[] = [];
 
-    await this.db.transaction('rw', [this.db.mealPlans, this.db.plannedMeals, this.db.syncQueue], async () => {
-      await this.db.mealPlans.add(generated.plan);
-      await this.db.plannedMeals.bulkAdd(generated.meals);
-      await this.enqueueSync('meal_plans', generated.plan.id, 'UPSERT', generated.plan);
-    });
+    // Atomically read unreserved stock, solve ILP allocations, and write real-time reservation locks in one transaction.
+    await this.db.transaction(
+      'rw',
+      [
+        this.db.mealPlans,
+        this.db.plannedMeals,
+        this.db.stockLots,
+        this.db.stockReservations,
+        this.db.syncQueue,
+      ],
+      async () => {
+        const [stockLots, activeReservations] = await Promise.all([
+          this.db.stockLots.where('householdId').equals(dog.householdId).toArray(),
+          this.db.stockReservations
+            .where('householdId')
+            .equals(dog.householdId)
+            .filter((r) => r.status === 'ACTIVE')
+            .toArray(),
+        ]);
 
-    return generated;
+        const freshCtx = {
+          ...ctx,
+          stockLotsById: Object.fromEntries(stockLots.map((l) => [l.id, l])),
+        };
+
+        generated = generateWeeklyPlan({
+          dog,
+          targets,
+          restrictions,
+          stockLots,
+          activeReservations,
+          strictInventoryOnly: options?.strictInventoryOnly ?? false,
+          recentSnapshots,
+          ctx: freshCtx,
+          startDate,
+          days,
+          planId,
+        });
+
+        await this.db.mealPlans.add(generated.plan);
+        await this.db.plannedMeals.bulkAdd(generated.meals);
+        await this.enqueueSync('meal_plans', generated.plan.id, 'UPSERT', generated.plan);
+
+        // Persist atomic reservation locks enforcing sum(Allocation) <= AvailableStock for each lot.
+        const ts = nowIso();
+        const lockExp = `${generated.plan.endDate}T23:59:59Z`;
+        const allocatedByLot = new Map<string, number>();
+
+        for (let idx = 0; idx < generated.reservedAllocations.length; idx += 1) {
+          const alloc = generated.reservedAllocations[idx];
+          const lot = stockLots.find((l) => l.id === alloc.stockLotId);
+          if (!lot) continue;
+
+          const baseAvailable = computeAvailableStockGrams(lot, activeReservations);
+          const alreadyAllocated = allocatedByLot.get(lot.id) ?? 0;
+          const safeAlloc = Math.min(
+            alloc.grams,
+            Math.max(0, Math.round((baseAvailable - alreadyAllocated) * 10) / 10),
+          );
+          if (safeAlloc <= 0) continue;
+
+          allocatedByLot.set(lot.id, alreadyAllocated + safeAlloc);
+          const lockToken = `lock:${generated.plan.id}:${alloc.plannedMealId}:${lot.id}:${idx}`;
+          const resRow: StockReservation = {
+            id: makeId('sres'),
+            householdId: dog.householdId,
+            stockLotId: lot.id,
+            mealPlanId: generated.plan.id,
+            plannedMealId: alloc.plannedMealId,
+            dogId: dog.id,
+            reservedGrams: safeAlloc,
+            status: 'ACTIVE',
+            lockToken,
+            createdAt: ts,
+            expiresAt: lockExp,
+            syncStatus: 'PENDING_UPLOAD',
+          };
+          createdReservations.push(resRow);
+        }
+
+        if (createdReservations.length > 0) {
+          await this.db.stockReservations.bulkAdd(createdReservations);
+        }
+      },
+    );
+
+    return { plan: generated.plan, meals: generated.meals, reservations: createdReservations };
   }
 
   async optimizeExistingPlan(actorUserId: string, mealPlanId: string): Promise<PlannedMeal[]> {

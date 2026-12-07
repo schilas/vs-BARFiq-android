@@ -127,7 +127,10 @@
     "manualPricePlaceholder": "Cena (Kč)",
     "totalManualCost": "Celkem ručně zadané ceny",
     "purchased": "Koupeno",
-    "rotationActiveBanner": "Inteligentní rotace (1-5 dní): nově omezené nedávné proteiny pro pestrost: {{proteins}}"
+    "rotationActiveBanner": "Inteligentní rotace (1-5 dní): nově omezené nedávné proteiny pro pestrost: {{proteins}}",
+    "strictInventoryOnlyLabel": "Pouze dostupné zásoby (ILP)",
+    "activeLocksSummary": "Aktivní rezervační zámky skladu: {{count}} položek ({{grams}} g blokováno proti dvojí rezervaci)",
+    "releaseLocksCta": "Uvolnit zámky ({{grams}} g)"
   },
   "stock": {
     "title": "Domácí zásoby a výroba dávek",
@@ -150,7 +153,8 @@
     "produceBatchCta": "Vyrobit dávku do skladu",
     "recipeNameLabel": "Název receptu",
     "actualYieldLabel": "Skutečná výsledná hmotnost dávky (g)",
-    "noStock": "Sklad je prázdný. Přidejte zásobu nebo vyrobte dávku z receptu."
+    "noStock": "Sklad je prázdný. Přidejte zásobu nebo vyrobte dávku z receptu.",
+    "availableVsReserved": "Volné: {{available}} g | Rezervováno: {{reserved}} g"
   },
   "dogs": {
     "title": "Profily psů a zdravotní deník",

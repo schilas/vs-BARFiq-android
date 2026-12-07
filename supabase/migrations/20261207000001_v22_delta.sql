@@ -82,3 +82,128 @@ alter table public.dog_profile_versions
 
 alter table public.planned_meals
   add column if not exists slot_name text;
+
+-- ============================================================================
+-- 4. INVENTORY-DRIVEN PLANNING: REAL-TIME STOCK RESERVATION LOCKS
+-- ============================================================================
+
+create table if not exists public.stock_reservations (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  stock_lot_id uuid not null references public.stock_lots(id) on delete cascade,
+  meal_plan_id uuid not null references public.meal_plans(id) on delete cascade,
+  planned_meal_id uuid references public.planned_meals(id) on delete set null,
+  dog_id uuid not null references public.dogs(id) on delete cascade,
+  reserved_grams numeric(10,2) not null check (reserved_grams > 0),
+  status text not null default 'ACTIVE' check (status in ('ACTIVE', 'CONSUMED', 'RELEASED', 'EXPIRED')),
+  lock_token text not null unique,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+
+create index if not exists idx_stock_reservations_household_id on public.stock_reservations(household_id);
+create index if not exists idx_stock_reservations_lot_status on public.stock_reservations(stock_lot_id, status);
+create index if not exists idx_stock_reservations_plan_id on public.stock_reservations(meal_plan_id);
+create index if not exists idx_stock_reservations_dog_id on public.stock_reservations(dog_id);
+
+alter table public.stock_reservations enable row level security;
+
+-- We use a row-level lock on stock_lots so concurrent plan saves can never reserve more than AvailableStock.
+create or replace function public.reserve_stock_for_plan(
+  p_household_id uuid,
+  p_stock_lot_id uuid,
+  p_meal_plan_id uuid,
+  p_dog_id uuid,
+  p_grams numeric,
+  p_lock_token text,
+  p_expires_at timestamptz
+)
+returns boolean
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_remaining numeric;
+  v_active_reserved numeric;
+  v_available numeric;
+begin
+  if p_grams <= 0 then
+    raise exception 'Reserved grams must be positive';
+  end if;
+
+  -- Idempotent replay check on unique lock token.
+  if exists (select 1 from public.stock_reservations where lock_token = p_lock_token) then
+    return true;
+  end if;
+
+  select remaining_grams into v_remaining
+  from public.stock_lots
+  where id = p_stock_lot_id
+    and household_id = p_household_id
+  for update;
+
+  if v_remaining is null then
+    raise exception 'Stock lot not found in household';
+  end if;
+
+  select coalesce(sum(reserved_grams), 0) into v_active_reserved
+  from public.stock_reservations
+  where stock_lot_id = p_stock_lot_id
+    and status = 'ACTIVE';
+
+  v_available := greatest(0, v_remaining - v_active_reserved);
+  if p_grams > v_available then
+    raise exception 'STOCK_RESERVATION_CONFLICT: requested % g exceeds available % g', p_grams, v_available;
+  end if;
+
+  insert into public.stock_reservations (
+    household_id, stock_lot_id, meal_plan_id, dog_id, reserved_grams, status, lock_token, expires_at
+  )
+  values (
+    p_household_id, p_stock_lot_id, p_meal_plan_id, p_dog_id, p_grams, 'ACTIVE', p_lock_token, p_expires_at
+  );
+
+  return true;
+end;
+$$;
+
+create or replace function public.release_plan_reservations(
+  p_household_id uuid,
+  p_meal_plan_id uuid
+)
+returns integer
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_released integer;
+begin
+  update public.stock_reservations
+  set status = 'RELEASED'
+  where household_id = p_household_id
+    and meal_plan_id = p_meal_plan_id
+    and status = 'ACTIVE';
+
+  get diagnostics v_released = row_count;
+  return v_released;
+end;
+$$;
+
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    grant select, insert, update, delete on public.stock_reservations to authenticated;
+    grant execute on function public.reserve_stock_for_plan(uuid, uuid, uuid, uuid, numeric, text, timestamptz) to authenticated;
+    grant execute on function public.release_plan_reservations(uuid, uuid) to authenticated;
+  end if;
+
+  if exists (select 1 from pg_roles where rolname = 'authenticated')
+     and exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'auth' and p.proname = 'uid') then
+    drop policy if exists "stock_reservations_household_access" on public.stock_reservations;
+    create policy "stock_reservations_household_access" on public.stock_reservations for all to authenticated
+      using (private.is_household_member(household_id))
+      with check (private.is_household_member(household_id));
+  end if;
+end $$;

@@ -167,6 +167,25 @@ describe('Supabase PostgreSQL 17 schema, triggers, and RLS verification', () => 
     expect(Number(lotAfter.rows[0].remaining_grams)).toBe(750);
     expect(lotAfter.rows[0].remaining_portions).toBe(3);
 
+    // 4b. Verify real-time stock reservation RPC prevents double-booking beyond AvailableStock (750g remaining).
+    const planAId = '12121212-1212-4121-8121-121212121212';
+    const planBId = '23232323-2323-4232-8232-232323232323';
+    await pg.exec(`
+      insert into public.meal_plans (id, household_id, dog_id, title, start_date, end_date, mode) values
+        ('${planAId}', '${hhId}', '${dogId}', 'Plan A', '2026-12-08', '2026-12-14', 'AUTO_GENERATE'),
+        ('${planBId}', '${hhId}', '${dogId}', 'Plan B', '2026-12-08', '2026-12-14', 'AUTO_GENERATE');
+    `);
+    const lockOk = await pg.query<{ ok: boolean }>(
+      `select public.reserve_stock_for_plan('${hhId}', '${lotId}', '${planAId}', '${dogId}', 600, 'lock-a-1', now() + interval '7 days') as ok;`,
+    );
+    expect(lockOk.rows[0].ok).toBe(true);
+    // Attempting to reserve 200g more when only 150g remain unreserved MUST fail!
+    await expect(
+      pg.query(
+        `select public.reserve_stock_for_plan('${hhId}', '${lotId}', '${planBId}', '${dogId}', 200, 'lock-b-1', now() + interval '7 days') as ok;`,
+      ),
+    ).rejects.toThrow(/STOCK_RESERVATION_CONFLICT/i);
+
     // 5. Verify community verification trigger: rejects self-vote and promotes on 3rd independent vote (DoD #6).
     await pg.exec(`
       insert into public.catalog_items (id, brand, name_cs, name_en, item_type, created_by_user_id)

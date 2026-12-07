@@ -477,6 +477,24 @@ export interface StockTransaction {
   syncStatus: SyncStatus;
 }
 
+// We lock planned freezer portions in real time so two dogs or two plans can never double-book the same pack.
+export type StockReservationStatus = 'ACTIVE' | 'CONSUMED' | 'RELEASED' | 'EXPIRED';
+
+export interface StockReservation {
+  id: string;
+  householdId: string;
+  stockLotId: string;
+  mealPlanId: string;
+  plannedMealId: string | null;
+  dogId: string;
+  reservedGrams: number;
+  status: StockReservationStatus;
+  lockToken: string;
+  createdAt: string;
+  expiresAt: string;
+  syncStatus: SyncStatus;
+}
+
 export type MealPlanStatus = 'DRAFT' | 'ACTIVE' | 'NEEDS_REVIEW' | 'ARCHIVED';
 export type MealPlanMode = 'MANUAL' | 'AUTO_GENERATE' | 'OPTIMIZE';
 

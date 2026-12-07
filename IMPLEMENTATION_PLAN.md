@@ -82,11 +82,11 @@ Gap analysis completed on `2026-12-07` against `barfiq_product_requirements_prom
 - [x] Verify via TDD tests (`tests/domain/rotationEngine.test.ts`) and commit
 
 ### Delta Feature 1: Inventory-Driven Planning (ILP Simplex/B&B + Real-Time Reservation Locks)
-- [ ] Build pure deterministic Simplex + Branch-and-Bound ILP solver (`src/domain/ilpSolver.ts`) enforcing hard constraints `Allocation(item) <= AvailableStock(item)`
-- [ ] Add `StockReservation` entity, Dexie v2 `stockReservations` store, atomic lock/release/consume transactions in `repositories.ts`, and `stock_reservations` table + RLS + RPC in SQL migration
-- [ ] Integrate unreserved stock querying and ILP solver into `mealPlanner.ts` and `BarfiqRepository`
-- [ ] Surface Reserved vs Available grams in `StockAndRecipesView.tsx` and inventory-driven lock controls in `PlannerView.tsx`
-- [ ] Verify via TDD tests (`tests/domain/ilpSolver.test.ts`, `tests/db/offlineSyncAndRepos.test.ts`, `tests/db/postgresSchema.test.ts`) and commit
+- [x] Build pure deterministic Simplex + Branch-and-Bound ILP solver (`src/domain/ilpSolver.ts`) enforcing hard constraints `Allocation(item) <= AvailableStock(item)`
+- [x] Add `StockReservation` entity, Dexie v2 `stockReservations` store, atomic lock/release/consume transactions in `repositories.ts`, and `stock_reservations` table + RLS + RPC in SQL migration
+- [x] Integrate unreserved stock querying and ILP solver into `mealPlanner.ts` and `BarfiqRepository`
+- [x] Surface Reserved vs Available grams in `StockAndRecipesView.tsx` and inventory-driven lock controls in `PlannerView.tsx`
+- [x] Verify via TDD tests (`tests/domain/ilpSolver.test.ts`, `tests/db/offlineSyncAndRepos.test.ts`, `tests/db/postgresSchema.test.ts`) and commit
 
 ### Delta Feature 2: Retrospective Shopping Engine (30-60d Audit + Retail Pack Rounding)
 - [ ] Build pure deterministic `src/domain/retrospectiveShopping.ts` auditing 30-60d immutable `FeedingSnapshot` logs for Ca:P, Zn, Cu, EPA/DHA deficits and >60% protein overexposure

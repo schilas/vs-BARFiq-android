@@ -418,4 +418,93 @@ describe('Offline-first Dexie repository, idempotent queue, and 90-day sync poli
       db.feedingSnapshots.update(logged.snapshot.id, { syncStatus: 'SYNCED' }),
     ).resolves.toBe(1);
   });
+
+  it('prevents double-booking freezer stock across two dogs using real-time reservation locks and releases locks cleanly', async () => {
+    const owner = await repo.registerLocalUser('locks@barfiq.cz', 'Petr');
+    await repo.acceptLegalConsent(owner.id, 'cs');
+    const hh = await repo.createHousehold(owner, 'DvaPsi');
+
+    const dogA = await repo.createDog(owner.id, {
+      householdId: hh.id,
+      name: 'Rex',
+      breedId: 'breed-border-collie',
+      sex: 'MALE',
+      birthDate: '2023-01-01',
+      isNeutered: false,
+      currentWeightKg: 20,
+      targetWeightKg: 20,
+      lifeStage: 'ADULT',
+      activityLevel: 'NORMAL',
+      bcs: 5,
+      mcs: 'NORMAL',
+      mealsPerDay: 2,
+    });
+    const dogB = await repo.createDog(owner.id, {
+      householdId: hh.id,
+      name: 'Mia',
+      breedId: 'breed-border-collie',
+      sex: 'FEMALE',
+      birthDate: '2023-01-01',
+      isNeutered: true,
+      currentWeightKg: 18,
+      targetWeightKg: 18,
+      lifeStage: 'ADULT',
+      activityLevel: 'NORMAL',
+      bcs: 5,
+      mcs: 'NORMAL',
+      mealsPerDay: 2,
+    });
+
+    const freezer = (await db.storageLocations.where('householdId').equals(hh.id).toArray()).find(
+      (l) => l.locationType === 'FREEZER',
+    )!;
+    const beefLot = await repo.addStockLot(owner.id, {
+      householdId: hh.id,
+      storageLocationId: freezer.id,
+      locationType: 'FREEZER',
+      refKind: 'INGREDIENT',
+      refId: 'ing-beef-chuck',
+      label: 'Hovezi balicek',
+      batchCode: 'LOCK-1',
+      initialGrams: 500,
+      initialPortions: 2,
+      preparedAt: '2026-12-01T00:00:00Z',
+      expiresAt: '2027-01-20T00:00:00Z',
+    });
+
+    // Plan for Dog A locks up to 500g from beefLot.
+    const planA = await repo.generateAndSaveWeeklyPlan(owner.id, dogA.id, '2026-12-08', 3);
+    const planB = await repo.generateAndSaveWeeklyPlan(owner.id, dogB.id, '2026-12-08', 3);
+
+    const activeReservations = await db.stockReservations
+      .where('stockLotId')
+      .equals(beefLot.id)
+      .filter((r) => r.status === 'ACTIVE')
+      .toArray();
+
+    const totalReservedForLot = activeReservations.reduce((sum, r) => sum + r.reservedGrams, 0);
+    // Strict invariant: combined active reservations across BOTH dogs NEVER exceed 500g remaining stock!
+    expect(totalReservedForLot).toBeGreaterThan(0);
+    expect(totalReservedForLot).toBeLessThanOrEqual(500);
+
+    // Direct double-booking attempt beyond remaining unreserved stock MUST throw STOCK_RESERVATION_CONFLICT.
+    await expect(
+      repo.reserveStockLotManually(owner.id, {
+        householdId: hh.id,
+        stockLotId: beefLot.id,
+        mealPlanId: planB.plan.id,
+        dogId: dogB.id,
+        grams: 500 - totalReservedForLot + 50,
+      }),
+    ).rejects.toThrow(/STOCK_RESERVATION_CONFLICT/);
+
+    // Releasing Dog A's plan frees its reserved grams immediately.
+    await repo.releasePlanReservations(owner.id, planA.plan.id);
+    const unreservedAfterRelease = await repo.getUnreservedStockLots(hh.id);
+    const beefAvailability = unreservedAfterRelease.find((row) => row.lot.id === beefLot.id)!;
+    const planBReserved = activeReservations
+      .filter((r) => r.mealPlanId === planB.plan.id)
+      .reduce((s, r) => s + r.reservedGrams, 0);
+    expect(beefAvailability.availableGrams).toBeCloseTo(500 - planBReserved, 1);
+  });
 });

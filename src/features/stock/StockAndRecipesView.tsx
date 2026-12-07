@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { useAppContext } from '../../context/AppContext';
 import { calculateDogNutritionalNeeds } from '../../domain/dogNeeds';
+import { computeAvailableStockGrams } from '../../domain/ilpSolver';
 import { evaluateStockAlerts, sortLotsFefo } from '../../domain/recipeBatching';
 import type { RecipeLine, StorageLocationType } from '../../types/domain';
 
@@ -64,6 +65,18 @@ export function StockAndRecipesView() {
               .where('householdId')
               .equals(activeHouseholdId)
               .filter((l) => l.remainingGrams > 0)
+              .toArray()
+          : [],
+      [db, activeHouseholdId],
+    ) ?? [];
+  const activeReservations =
+    useLiveQuery(
+      async () =>
+        activeHouseholdId
+          ? await db.stockReservations
+              .where('householdId')
+              .equals(activeHouseholdId)
+              .filter((r) => r.status === 'ACTIVE')
               .toArray()
           : [],
       [db, activeHouseholdId],
@@ -284,6 +297,15 @@ export function StockAndRecipesView() {
                     <div className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
                       {lot.remainingPortions} / {lot.initialPortions} porcí
                     </div>
+                    {(() => {
+                      const avail = computeAvailableStockGrams(lot, activeReservations);
+                      const reserved = Math.max(0, Math.round((lot.remainingGrams - avail) * 10) / 10);
+                      return reserved > 0 ? (
+                        <div className="text-xs font-semibold tabular-nums" style={{ color: 'var(--aura-phthalo)' }}>
+                          {t('stock.availableVsReserved', { available: avail, reserved })}
+                        </div>
+                      ) : null;
+                    })()}
                   </div>
                 </div>
               ))}
