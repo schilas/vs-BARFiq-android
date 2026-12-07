@@ -99,6 +99,51 @@ export function createBarfiqDatabase(dbName: string = 'BARFiqOfflineDB'): Barfiq
     syncQueue: '&id, &idempotencyKey, entityTable, createdAt',
   });
 
+  // We place tamper-proof wax seals on historical feeding snapshots and version records so past data can never be rewritten.
+  // Source: https://dexie.org/docs/Table/Table.hook('updating')
+  const readNestedField = (record: Record<string, unknown>, dotPath: string): unknown => {
+    const segments = dotPath.split('.');
+    let cursor: unknown = record;
+    for (const seg of segments) {
+      if (cursor === null || cursor === undefined || typeof cursor !== 'object') {
+        return undefined;
+      }
+      cursor = (cursor as Record<string, unknown>)[seg];
+    }
+    return cursor;
+  };
+
+  const enforceImmutability = <T extends object>(tableName: string) => {
+    return (modifications: object, _primKey: string, existingRecord: T): undefined => {
+      const modRecord = modifications as Record<string, unknown>;
+      const existing = existingRecord as Record<string, unknown>;
+      const changedProtectedFields = Object.keys(modRecord).filter((field) => {
+        if (field === 'syncStatus') {
+          return false;
+        }
+        const currentValue = readNestedField(existing, field);
+        return JSON.stringify(modRecord[field]) !== JSON.stringify(currentValue);
+      });
+      if (changedProtectedFields.length > 0) {
+        throw new Error(
+          `IMMUTABLE_ENTITY: Cannot modify ${tableName} fields (${changedProtectedFields.join(', ')}); create a new version instead.`,
+        );
+      }
+      return undefined;
+    };
+  };
+
+  db.feedingSnapshots.hook('updating', enforceImmutability<FeedingSnapshot>('feedingSnapshots'));
+  db.dogProfileVersions.hook(
+    'updating',
+    enforceImmutability<DogProfileVersion>('dogProfileVersions'),
+  );
+  db.recipeVersions.hook('updating', enforceImmutability<RecipeVersion>('recipeVersions'));
+  db.productCompositionVersions.hook(
+    'updating',
+    enforceImmutability<ProductCompositionVersion>('productCompositionVersions'),
+  );
+
   return db;
 }
 

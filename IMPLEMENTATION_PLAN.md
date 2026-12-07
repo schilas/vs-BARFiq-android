@@ -62,11 +62,11 @@ Gap analysis completed on `2026-12-07` against `barfiq_product_requirements_prom
 - [x] Verify via TDD unit tests (`tests/domain/nutritionAndFunctional.test.ts`), `tsc`, `lint`, and commit
 
 ### Delta Feature 6: Data Immutability (Strict Entity Versioning & Immutable Feeding Snapshots)
-- [ ] Add `updateProductCompositionVersion` repository method + UI versioning flows for products and recipes
-- [ ] Enforce Dexie runtime immutability hooks (`barfiqDb.ts`) on `feedingSnapshots`, `dogProfileVersions`, `recipeVersions`, `productCompositionVersions`
-- [ ] Freeze `caToPRatio`, `proteinGramsByGroup`, and `entityVersionRefs` in `FeedingSnapshot` and switch `DiaryView`/`DogsAndHealthView` to `snapshotToMealNutritionSummary` (zero live re-aggregation)
-- [ ] Add PostgreSQL `BEFORE UPDATE` immutability triggers in `supabase/migrations/20261207000001_v22_delta.sql` and verify via PGlite
-- [ ] Verify via TDD tests (`tests/db/offlineSyncAndRepos.test.ts`, `tests/db/postgresSchema.test.ts`) and commit
+- [x] Add `updateProductCompositionVersion` repository method + UI versioning flows for products and recipes
+- [x] Enforce Dexie runtime immutability hooks (`barfiqDb.ts`) on `feedingSnapshots`, `dogProfileVersions`, `recipeVersions`, `productCompositionVersions`
+- [x] Freeze `caToPRatio`, `proteinGramsByGroup`, and `entityVersionRefs` in `FeedingSnapshot` and switch `DiaryView`/`DogsAndHealthView` to `snapshotToMealNutritionSummary` (zero live re-aggregation)
+- [x] Add PostgreSQL `BEFORE UPDATE` immutability triggers in `supabase/migrations/20261207000001_v22_delta.sql` and verify via PGlite
+- [x] Verify via TDD tests (`tests/db/offlineSyncAndRepos.test.ts`, `tests/db/postgresSchema.test.ts`) and commit
 
 ### Delta Feature 4: Diet Styles & Routines (PREY 80/10/10, Monoprotein, Custom Meal Slots)
 - [ ] Add `dietStyle` (`BARF_CLASSIC` | `PREY_80_10_10` | `MONOPROTEIN`), `monoproteinSource`, and `mealSlotRoutines` to `Dog`, `DogProfileVersion`, Zod schemas, Dexie, and SQL migration

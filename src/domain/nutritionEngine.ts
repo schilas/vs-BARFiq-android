@@ -1,7 +1,9 @@
 // We add up exact Layer 1 nutrients across meals and multi-day periods while never hiding missing data as zero.
 import { ALL_NUTRIENT_KEYS } from '../data/nutrients';
 import type {
+  AllergenGroupKey,
   DogNutritionalTargets,
+  FeedingSnapshot,
   FoodReferenceKind,
   FunctionalTagKey,
   NutrientKey,
@@ -404,5 +406,181 @@ export function evaluateRollingWindowNutrition(
       targets,
       safeDays,
     ),
+  };
+}
+
+// We rebuild a meal nutrition sheet straight from a frozen snapshot so later recipe or label edits never change history.
+export function snapshotToMealNutritionSummary(snapshot: FeedingSnapshot): MealNutritionSummary {
+  const unknownSet = new Set<NutrientKey>(snapshot.nutrientsUnknownKeys ?? []);
+  const completelyUnknownSet = new Set<NutrientKey>(snapshot.nutrientsCompletelyUnknownKeys ?? []);
+  const nutrients = {} as Record<NutrientKey, NutrientAggregateEntry>;
+
+  for (const key of ALL_NUTRIENT_KEYS) {
+    const rawKnown = snapshot.nutrientsKnownTotal?.[key];
+    const missingFromLegacySnap = rawKnown === undefined || rawKnown === null;
+    const isCompletelyUnknown =
+      completelyUnknownSet.has(key) || (snapshot.totalGrams > 0 && missingFromLegacySnap);
+    const hasUnknownSources = unknownSet.has(key) || isCompletelyUnknown;
+
+    nutrients[key] = {
+      key,
+      knownTotal: isCompletelyUnknown ? 0 : round(rawKnown, 3),
+      hasUnknownSources,
+      isCompletelyUnknown,
+      unknownContributorCount: hasUnknownSources ? 1 : 0,
+      unknownContributors: [],
+    };
+  }
+
+  const caEntry = nutrients.ca_g;
+  const pEntry = nutrients.p_g;
+  const derivedCaToP =
+    !caEntry.isCompletelyUnknown && !pEntry.isCompletelyUnknown && pEntry.knownTotal > 0
+      ? round(caEntry.knownTotal / pEntry.knownTotal, 2)
+      : null;
+  const caToPRatio = snapshot.caToPRatio !== undefined ? snapshot.caToPRatio : derivedCaToP;
+
+  const epaEntry = nutrients.epa_mg;
+  const dhaEntry = nutrients.dha_mg;
+  const omega3Entry = nutrients.omega_3_mg;
+  const epaMg = epaEntry.isCompletelyUnknown ? null : round(epaEntry.knownTotal, 2);
+  const dhaMg = dhaEntry.isCompletelyUnknown ? null : round(dhaEntry.knownTotal, 2);
+  const epaPlusDhaMg =
+    epaMg !== null || dhaMg !== null ? round((epaMg ?? 0) + (dhaMg ?? 0), 2) : null;
+  const epaToDhaRatio =
+    epaMg !== null && dhaMg !== null && dhaMg > 0 ? round(epaMg / dhaMg, 2) : null;
+
+  return {
+    totalGrams: snapshot.totalGrams,
+    nutrients,
+    caToPRatio,
+    omega3Breakdown: {
+      epaMg,
+      dhaMg,
+      epaPlusDhaMg,
+      epaToDhaRatio,
+      totalOmega3Mg: omega3Entry.isCompletelyUnknown ? null : round(omega3Entry.knownTotal, 2),
+      hasUnknownSources: epaEntry.hasUnknownSources || dhaEntry.hasUnknownSources,
+    },
+    functionalTags: [...(snapshot.functionalTagsPresent ?? [])],
+  };
+}
+
+const ANIMAL_PROTEIN_GROUPS: Set<AllergenGroupKey> = new Set([
+  'CHICKEN',
+  'TURKEY',
+  'DUCK',
+  'OSTRICH',
+  'BEEF',
+  'PORK',
+  'LAMB',
+  'VENISON',
+  'RABBIT',
+  'FISH',
+  'SHELLFISH',
+  'EGGS',
+  'DAIRY',
+]);
+
+// We trace every served portion to record which animal proteins and exact recipe/product versions went into the bowl.
+export function extractMealProvenance(
+  lines: QuantifiedFoodLine[],
+  ctx: EligibilityCatalogContext,
+): {
+  proteinGramsByGroup: Partial<Record<AllergenGroupKey, number>>;
+  recipeVersionIds: string[];
+  compositionVersionIds: string[];
+} {
+  const proteinGramsByGroup: Partial<Record<AllergenGroupKey, number>> = {};
+  const recipeVersionSet = new Set<string>();
+  const compositionVersionSet = new Set<string>();
+
+  const walk = (
+    refKind: FoodReferenceKind,
+    refId: string,
+    grams: number,
+    visited: Set<string>,
+  ): void => {
+    if (grams <= 0) {
+      return;
+    }
+    const visitKey = `${refKind}:${refId}`;
+    if (visited.has(visitKey)) {
+      return;
+    }
+    const nextVisited = new Set(visited);
+    nextVisited.add(visitKey);
+
+    if (refKind === 'INGREDIENT') {
+      const ing = ctx.ingredientsById[refId];
+      if (!ing) {
+        return;
+      }
+      // Prefer specific species tags over the broad POULTRY umbrella so chicken/turkey/duck are counted accurately.
+      const specificGroups = ing.allergenGroups.filter((g) => ANIMAL_PROTEIN_GROUPS.has(g));
+      const targetGroups =
+        specificGroups.length > 0
+          ? specificGroups
+          : ing.allergenGroups.filter((g) => g === 'POULTRY');
+      if (targetGroups.length > 0) {
+        const share = grams / targetGroups.length;
+        for (const group of targetGroups) {
+          proteinGramsByGroup[group] = round((proteinGramsByGroup[group] ?? 0) + share, 2);
+        }
+      }
+      return;
+    }
+
+    if (refKind === 'CATALOG_ITEM') {
+      const item = ctx.catalogItemsById[refId];
+      if (!item) {
+        return;
+      }
+      const comp = ctx.compositionVersionsById[item.activeCompositionVersionId];
+      if (comp) {
+        compositionVersionSet.add(comp.id);
+        const mappedLines = comp.lines.filter((l) => l.ingredientId !== null);
+        const totalPct = mappedLines.reduce((acc, l) => acc + (l.percentage ?? 0), 0);
+        for (const line of mappedLines) {
+          const shareGrams =
+            line.percentage !== null && totalPct > 0
+              ? (grams * line.percentage) / totalPct
+              : grams / Math.max(1, mappedLines.length);
+          walk('INGREDIENT', line.ingredientId!, shareGrams, nextVisited);
+        }
+      }
+      return;
+    }
+
+    if (refKind === 'RECIPE_VERSION') {
+      const rv = ctx.recipeVersionsById[refId];
+      if (!rv || rv.yieldGrams <= 0) {
+        return;
+      }
+      recipeVersionSet.add(rv.id);
+      const scale = grams / rv.yieldGrams;
+      for (const line of rv.lines) {
+        walk(line.refKind, line.refId, line.grams * scale, nextVisited);
+      }
+      return;
+    }
+
+    if (refKind === 'STOCK_LOT') {
+      const lot = ctx.stockLotsById[refId];
+      if (!lot) {
+        return;
+      }
+      walk(lot.refKind, lot.refId, grams, nextVisited);
+    }
+  };
+
+  for (const line of lines) {
+    walk(line.refKind, line.refId, line.grams, new Set<string>());
+  }
+
+  return {
+    proteinGramsByGroup,
+    recipeVersionIds: Array.from(recipeVersionSet).sort(),
+    compositionVersionIds: Array.from(compositionVersionSet).sort(),
   };
 }

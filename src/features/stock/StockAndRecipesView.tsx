@@ -40,6 +40,7 @@ export function StockAndRecipesView() {
   const [batchYieldGrams, setBatchYieldGrams] = useState('1750');
   const [batchPortions, setBatchPortions] = useState('5');
   const [batchFeedback, setBatchFeedback] = useState<string | null>(null);
+  const [editingRecipeId, setEditingRecipeId] = useState('');
 
   const ingredients = useLiveQuery(() => db.ingredients.toArray(), [db]) ?? [];
   const catalogItems =
@@ -167,6 +168,23 @@ export function StockAndRecipesView() {
     setRecipeName('');
     setRecipeDesc('');
     setBatchFeedback(`Recept "${created.recipe.name}" uložen (verze 1).`);
+  };
+
+  // We publish a brand-new recipe version (v+1) instead of overwriting the original so historical logs keep exact records.
+  const handleSaveNewRecipeVersion = async () => {
+    if (!editingRecipeId || recipeLines.length === 0) return;
+    const rawSum = recipeLines.reduce((sum, l) => sum + l.grams, 0);
+    const nextVer = await repo.updateRecipeLines(
+      currentUser.id,
+      editingRecipeId,
+      recipeLines,
+      rawSum,
+      Math.max(1, Number(batchPortions) || 4),
+      recipeDesc || 'Aktualizovaná verze receptu',
+    );
+    setBatchRecipeId(editingRecipeId);
+    setBatchYieldGrams(String(rawSum));
+    setBatchFeedback(`Nová neměnná verze receptu uložena (v${nextVer.versionNumber}).`);
   };
 
   const handleProduceBatch = async (e: React.FormEvent) => {
@@ -458,6 +476,34 @@ export function StockAndRecipesView() {
             <button type="submit" className="aura-btn-secondary w-full">
               {t('stock.createRecipeCta')}
             </button>
+
+            {householdRecipes.some((r) => r.householdId === activeHouseholdId) && (
+              <div className="flex gap-2">
+                <select
+                  aria-label={t('stock.newVersionTargetLabel')}
+                  value={editingRecipeId}
+                  onChange={(e) => setEditingRecipeId(e.target.value)}
+                  className="aura-input flex-1 text-xs"
+                >
+                  <option value="">{t('stock.selectRecipeForNewVersion')}</option>
+                  {householdRecipes
+                    .filter((r) => r.householdId === activeHouseholdId)
+                    .map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!editingRecipeId}
+                  onClick={() => void handleSaveNewRecipeVersion()}
+                  className="aura-btn-secondary shrink-0 text-xs"
+                >
+                  {t('stock.saveNewVersionCta')}
+                </button>
+              </div>
+            )}
           </form>
 
           <form onSubmit={handleProduceBatch} className="space-y-3">

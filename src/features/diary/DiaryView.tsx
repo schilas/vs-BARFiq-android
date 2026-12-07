@@ -16,8 +16,8 @@ import { calculateDogNutritionalNeeds } from '../../domain/dogNeeds';
 import { checkEligibility, type EligibilityCatalogContext } from '../../domain/eligibilityEngine';
 import { evaluateFunctionalCoverage } from '../../domain/functionalTracker';
 import {
-  aggregateMealNutrients,
   evaluateRollingWindowNutrition,
+  snapshotToMealNutritionSummary,
 } from '../../domain/nutritionEngine';
 import type { FeedingEvent, FoodReferenceKind } from '../../types/domain';
 
@@ -173,12 +173,10 @@ export function DiaryView() {
       .filter((s) => s.capturedAt.slice(0, 10) === todayPrefix)
       .reduce((acc, s) => acc + s.totalGrams, 0);
 
+    // We read directly from frozen immutable snapshots so future recipe or label edits never alter historical totals.
     const datedMeals = snapshots.map((snap) => ({
       capturedAt: snap.capturedAt,
-      summary: aggregateMealNutrients(
-        snap.frozenItems.map((i) => ({ refKind: i.refKind, refId: i.refId, grams: i.grams })),
-        catalogCtx,
-      ),
+      summary: snapshotToMealNutritionSummary(snap),
     }));
 
     const rolling = evaluateRollingWindowNutrition(datedMeals, targets, periodDays, nowIso);
@@ -189,7 +187,7 @@ export function DiaryView() {
       functionalReport: evaluateFunctionalCoverage(snapshots, periodDays, nowIso),
       todayGrams: Math.round(todaySum),
     };
-  }, [snapshots, targets, periodDays, catalogCtx]);
+  }, [snapshots, targets, periodDays]);
 
   if (!activeDog || !activeHouseholdId || !currentUser) {
     return (

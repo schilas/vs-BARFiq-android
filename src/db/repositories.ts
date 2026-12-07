@@ -20,7 +20,7 @@ import {
   generateWeeklyPlan,
   optimizeMealPlan,
 } from '../domain/mealPlanner';
-import { aggregateMealNutrients } from '../domain/nutritionEngine';
+import { aggregateMealNutrients, extractMealProvenance } from '../domain/nutritionEngine';
 import { calculateBatchPortions, createNextRecipeVersion } from '../domain/recipeBatching';
 import {
   COMMUNITY_VERIFICATION_THRESHOLD,
@@ -873,10 +873,13 @@ export class BarfiqRepository {
       }
     }
 
-    const nutritionSummary = aggregateMealNutrients(
-      input.items.map((i) => ({ refKind: i.refKind, refId: i.refId, grams: i.grams })),
-      ctx,
-    );
+    const quantifiedItems = input.items.map((i) => ({
+      refKind: i.refKind,
+      refId: i.refId,
+      grams: i.grams,
+    }));
+    const nutritionSummary = aggregateMealNutrients(quantifiedItems, ctx);
+    const provenance = extractMealProvenance(quantifiedItems, ctx);
 
     const nutrientsKnownTotal = {} as Record<NutrientKey, number>;
     const nutrientsUnknownKeys: NutrientKey[] = [];
@@ -922,6 +925,13 @@ export class BarfiqRepository {
       nutrientsCompletelyUnknownKeys,
       functionalTagsPresent: nutritionSummary.functionalTags,
       frozenItems: input.items.map((i) => ({ ...i })),
+      caToPRatio: nutritionSummary.caToPRatio,
+      proteinGramsByGroup: provenance.proteinGramsByGroup,
+      entityVersionRefs: {
+        dogProfileVersionId: latestVersion?.id ?? null,
+        recipeVersionIds: provenance.recipeVersionIds,
+        compositionVersionIds: provenance.compositionVersionIds,
+      },
       capturedAt: input.fedAt,
       syncStatus: 'PENDING_UPLOAD',
     };
@@ -1353,6 +1363,64 @@ export class BarfiqRepository {
     );
 
     return item;
+  }
+
+  // We publish a fresh composition edition (v+1) for an existing commercial product so older feeding logs remain linked to v1.
+  async updateCommunityProductComposition(
+    editorUserId: string,
+    catalogItemId: string,
+    input: {
+      isCompositionComplete: boolean;
+      lines: ProductCompositionLine[];
+      nutrientsPer100g: Partial<NutrientProfilePer100g>;
+      functionalTags: FunctionalTagKey[];
+    },
+  ): Promise<ProductCompositionVersion> {
+    const item = await this.db.catalogItems.get(catalogItemId);
+    if (!item) {
+      throw new Error('Komunitní produkt nebyl nalezen.');
+    }
+    const existingVersions = await this.db.productCompositionVersions
+      .where('catalogItemId')
+      .equals(catalogItemId)
+      .toArray();
+    const maxVersion = existingVersions.reduce((m, v) => Math.max(m, v.versionNumber), 0);
+
+    const ts = nowIso();
+    const nextVersion: ProductCompositionVersion = {
+      id: makeId('comp'),
+      catalogItemId,
+      versionNumber: maxVersion + 1,
+      isCompositionComplete: input.isCompositionComplete,
+      lines: input.lines.map((l) => ({ ...l })),
+      nutrientsPer100g: createNutrientProfile(input.nutrientsPer100g),
+      functionalTags: [...input.functionalTags],
+      createdByUserId: editorUserId,
+      createdAt: ts,
+    };
+
+    await this.db.transaction(
+      'rw',
+      [this.db.productCompositionVersions, this.db.catalogItems, this.db.syncQueue],
+      async () => {
+        await this.db.productCompositionVersions.add(nextVersion);
+        await this.db.catalogItems.update(catalogItemId, {
+          activeCompositionVersionId: nextVersion.id,
+          verificationStatus: 'PENDING_REVIEW',
+          confirmationCount: 0,
+          updatedAt: ts,
+          syncStatus: 'PENDING_UPLOAD',
+        });
+        await this.enqueueSync(
+          'product_composition_versions',
+          nextVersion.id,
+          'UPSERT',
+          nextVersion,
+        );
+      },
+    );
+
+    return nextVersion;
   }
 
   async confirmCommunityProduct(

@@ -311,4 +311,111 @@ describe('Offline-first Dexie repository, idempotent queue, and 90-day sync poli
     expect(await db.feedingEvents.get('fe-old-pending')).toBeDefined();
     expect(await db.feedingEvents.get('fe-recent-synced')).toBeDefined();
   });
+
+  it('enforces strict entity versioning for profiles, recipes, and products and rejects mutations on immutable feeding snapshots', async () => {
+    const user = await repo.registerLocalUser('immut@barfiq.cz', 'Eva');
+    await repo.acceptLegalConsent(user.id, 'cs');
+    const hh = await repo.createHousehold(user, 'Domov');
+    const dog = await repo.createDog(user.id, {
+      householdId: hh.id,
+      name: 'Nero',
+      breedId: 'breed-border-collie',
+      sex: 'MALE',
+      birthDate: '2023-01-01',
+      isNeutered: false,
+      currentWeightKg: 20,
+      targetWeightKg: 20,
+      lifeStage: 'ADULT',
+      activityLevel: 'NORMAL',
+      bcs: 5,
+      mcs: 'NORMAL',
+      mealsPerDay: 2,
+    });
+
+    // 1. Product composition versioning: v1 stays preserved when v2 is published.
+    const product = await repo.submitCommunityProduct(user.id, {
+      brand: 'BarfTest',
+      nameCs: 'Hovezi smes',
+      nameEn: 'Beef mix',
+      itemType: 'BARF_MIX',
+      isCompositionComplete: true,
+      lines: [
+        {
+          id: 'pl-1',
+          ingredientId: 'ing-beef-chuck',
+          rawLabelText: 'Hovezi 100%',
+          percentage: 100,
+          hasGenericDeclaration: false,
+        },
+      ],
+      nutrientsPer100g: { energy_kcal: 200, protein_g: 18, ca_g: 0.5, p_g: 0.4 },
+      functionalTags: [],
+      labelPhotoDataUrl: null,
+      labelPhotoStoragePath: null,
+    });
+    const v1CompId = product.activeCompositionVersionId;
+
+    // Log a feeding using v1 product BEFORE v2 is created.
+    const logged = await repo.logFeedingEvent(user.id, {
+      householdId: hh.id,
+      dogId: dog.id,
+      fedAt: '2026-12-06T08:00:00Z',
+      items: [
+        {
+          refKind: 'CATALOG_ITEM',
+          refId: product.id,
+          label: 'BarfTest Hovezi smes',
+          grams: 200,
+          stockLotId: null,
+        },
+      ],
+      notes: 'v1 meal',
+      hadSafetyOverride: false,
+    });
+
+    expect(logged.snapshot.entityVersionRefs?.compositionVersionIds).toContain(v1CompId);
+    expect(logged.snapshot.proteinGramsByGroup?.BEEF).toBeGreaterThan(0);
+    expect(logged.snapshot.nutrientsKnownTotal.protein_g).toBeCloseTo(36, 1);
+
+    // Publish v2 product composition with completely different nutrients -> v1 & snapshot MUST remain untouched.
+    const v2Comp = await repo.updateCommunityProductComposition(user.id, product.id, {
+      isCompositionComplete: true,
+      lines: [
+        {
+          id: 'pl-2',
+          ingredientId: 'ing-lamb-shoulder',
+          rawLabelText: 'Jehneci 100%',
+          percentage: 100,
+          hasGenericDeclaration: false,
+        },
+      ],
+      nutrientsPer100g: { energy_kcal: 350, protein_g: 25, ca_g: 0.1, p_g: 0.2 },
+      functionalTags: [],
+    });
+    expect(v2Comp.versionNumber).toBe(2);
+    const allCompVersions = await db.productCompositionVersions
+      .where('catalogItemId')
+      .equals(product.id)
+      .toArray();
+    expect(allCompVersions).toHaveLength(2);
+
+    // 2. Runtime immutability guard: attempting to mutate historical snapshot or version rows MUST throw IMMUTABLE_ENTITY!
+    await expect(
+      db.feedingSnapshots.update(logged.snapshot.id, { totalGrams: 999 }),
+    ).rejects.toThrow(/IMMUTABLE_ENTITY/);
+
+    await expect(
+      db.productCompositionVersions.update(v1CompId, { isCompositionComplete: false }),
+    ).rejects.toThrow(/IMMUTABLE_ENTITY/);
+
+    const profileV1 = (await db.dogProfileVersions.where('dogId').equals(dog.id).toArray())[0];
+    await expect(
+      db.dogProfileVersions.update(profileV1.id, { weightKg: 99 }),
+    ).rejects.toThrow(/IMMUTABLE_ENTITY/);
+
+    // Updating syncStatus alone during cloud sync remains permitted.
+    await expect(
+      db.feedingSnapshots.update(logged.snapshot.id, { syncStatus: 'SYNCED' }),
+    ).resolves.toBe(1);
+  });
 });

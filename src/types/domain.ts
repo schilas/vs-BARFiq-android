@@ -525,6 +525,12 @@ export interface FeedingEvent {
 }
 
 // We freeze a permanent snapshot of what was actually eaten so editing recipes or allergies never rewrites history.
+export interface FeedingEntityVersionRefs {
+  dogProfileVersionId: string | null;
+  recipeVersionIds: string[];
+  compositionVersionIds: string[];
+}
+
 export interface FeedingSnapshot {
   id: string;
   feedingEventId: string;
@@ -539,6 +545,9 @@ export interface FeedingSnapshot {
   nutrientsCompletelyUnknownKeys: NutrientKey[];
   functionalTagsPresent: FunctionalTagKey[];
   frozenItems: FeedingEventItem[];
+  caToPRatio?: number | null;
+  proteinGramsByGroup?: Partial<Record<AllergenGroupKey, number>>;
+  entityVersionRefs?: FeedingEntityVersionRefs;
   capturedAt: string;
   syncStatus: SyncStatus;
 }

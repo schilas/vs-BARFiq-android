@@ -14,6 +14,10 @@ const catalogExtMigrationSql = readFileSync(
   resolve(process.cwd(), 'supabase/migrations/20261202000002_catalog_nutrients_extension.sql'),
   'utf8',
 );
+const v22DeltaMigrationSql = readFileSync(
+  resolve(process.cwd(), 'supabase/migrations/20261207000001_v22_delta.sql'),
+  'utf8',
+);
 const seedSql = readFileSync(resolve(process.cwd(), 'supabase/seed.sql'), 'utf8');
 
 describe('Supabase PostgreSQL 17 schema, triggers, and RLS verification', () => {
@@ -38,6 +42,7 @@ describe('Supabase PostgreSQL 17 schema, triggers, and RLS verification', () => 
 
     await pg.exec(migrationSql);
     await pg.exec(catalogExtMigrationSql);
+    await pg.exec(v22DeltaMigrationSql);
     await pg.exec(seedSql);
 
     // Capture row counts after first seed, then re-run seedSql to prove 100% idempotency (zero duplicates).
@@ -129,9 +134,17 @@ describe('Supabase PostgreSQL 17 schema, triggers, and RLS verification', () => 
         values ('${feedId}', '${hhId}', '${dogId}', '2.0.0', 250, 'SUITABLE', '{}'::jsonb, '[]'::jsonb);
     `);
 
-    // 3. Verify feeding_snapshots immutability trigger rejects UPDATE.
+    // 3. Verify feeding_snapshots and entity version immutability triggers reject UPDATE.
     await expect(
       pg.exec(`update public.feeding_snapshots set total_grams = 999 where feeding_event_id = '${feedId}';`),
+    ).rejects.toThrow(/immutable/i);
+
+    await pg.exec(`
+      insert into public.dog_profile_versions (dog_id, household_id, version_number, weight_kg, target_weight_kg, life_stage, activity_level, bcs, mcs, is_neutered, calculated_mer_kcal, calculated_daily_grams)
+      values ('${dogId}', '${hhId}', 1, 20, 20, 'ADULT', 'NORMAL', 5, 'NORMAL', false, 1100, 680);
+    `);
+    await expect(
+      pg.exec(`update public.dog_profile_versions set weight_kg = 40 where dog_id = '${dogId}' and version_number = 1;`),
     ).rejects.toThrow(/immutable/i);
 
     // 4. Verify idempotent stock deduction RPC deducts 250g ONCE even when replayed 3 times (DoD #8).

@@ -10,7 +10,10 @@ import { DOG_BREEDS } from '../../data/breeds';
 import { ALLERGEN_GROUP_LABELS } from '../../data/nutrients';
 import { calculateDogNutritionalNeeds } from '../../domain/dogNeeds';
 import { evaluateFunctionalCoverage } from '../../domain/functionalTracker';
-import { aggregateMealNutrients, evaluatePeriodNutritionBalance } from '../../domain/nutritionEngine';
+import {
+  evaluateRollingWindowNutrition,
+  snapshotToMealNutritionSummary,
+} from '../../domain/nutritionEngine';
 import { generateVetReportPdf } from '../../domain/vetReportPdf';
 import { uploadCompressedMediaToStorage } from '../../lib/supabaseClient';
 import type {
@@ -109,10 +112,6 @@ export function DogsAndHealthView() {
         activeDogId ? await db.feedingSnapshots.where('dogId').equals(activeDogId).toArray() : [],
       [db, activeDogId],
     ) ?? [];
-  const ingredients = useLiveQuery(() => db.ingredients.toArray(), [db]) ?? [];
-  const catalogItems = useLiveQuery(() => db.catalogItems.toArray(), [db]) ?? [];
-  const compVersions = useLiveQuery(() => db.productCompositionVersions.toArray(), [db]) ?? [];
-  const recipeVersions = useLiveQuery(() => db.recipeVersions.toArray(), [db]) ?? [];
 
   const activeTargets = useMemo(
     () => (activeDog ? calculateDogNutritionalNeeds(activeDog) : null),
@@ -210,21 +209,13 @@ export function DogsAndHealthView() {
 
   const handleDownloadVetPdf = () => {
     if (!activeDog || !activeTargets) return;
-    const ctx = {
-      ingredientsById: Object.fromEntries(ingredients.map((i) => [i.id, i])),
-      catalogItemsById: Object.fromEntries(catalogItems.map((c) => [c.id, c])),
-      compositionVersionsById: Object.fromEntries(compVersions.map((v) => [v.id, v])),
-      recipeVersionsById: Object.fromEntries(recipeVersions.map((v) => [v.id, v])),
-      stockLotsById: {},
-    };
-    const summaries = snapshots.map((s) =>
-      aggregateMealNutrients(
-        s.frozenItems.map((i) => ({ refKind: i.refKind, refId: i.refId, grams: i.grams })),
-        ctx,
-      ),
-    );
-    const periodBalance =
-      summaries.length > 0 ? evaluatePeriodNutritionBalance(summaries, activeTargets, 14) : null;
+    // We build the veterinary balance strictly from frozen feeding snapshots so historical edits never distort reports.
+    const datedMeals = snapshots.map((s) => ({
+      capturedAt: s.capturedAt,
+      summary: snapshotToMealNutritionSummary(s),
+    }));
+    const rolling = evaluateRollingWindowNutrition(datedMeals, activeTargets, 14);
+    const periodBalance = rolling.mealsInWindowCount > 0 ? rolling.balance : null;
     const functionalReport = evaluateFunctionalCoverage(snapshots, 14);
 
     const pdf = generateVetReportPdf({
