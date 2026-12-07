@@ -7,6 +7,7 @@ import { SafetyBadge } from '../../components/ui/SafetyBadge';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { useAppContext } from '../../context/AppContext';
 import { ALLERGEN_GROUP_LABELS } from '../../data/nutrients';
+import type { RetrospectiveAuditReport } from '../../domain/retrospectiveShopping';
 import { buildRotationPenalties } from '../../domain/rotationEngine';
 
 export function PlannerView() {
@@ -19,6 +20,8 @@ export function PlannerView() {
   const [manualGrams, setManualGrams] = useState('200');
   const [manualSlot, setManualSlot] = useState('1');
   const [strictInventoryOnly, setStrictInventoryOnly] = useState(false);
+  const [retroDays, setRetroDays] = useState<30 | 45 | 60>(45);
+  const [retroAudit, setRetroAudit] = useState<RetrospectiveAuditReport | null>(null);
   const [busy, setBusy] = useState(false);
 
   // We pull each active plan together with its meals in one trip so the screen updates smoothly without extra redraws.
@@ -191,6 +194,20 @@ export function PlannerView() {
     setBusy(true);
     try {
       await repo.generateAndSaveShoppingList(currentUser.id, activePlan.id);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRetrospectiveAudit = async () => {
+    setBusy(true);
+    try {
+      const res = await repo.generateAndSaveRetrospectiveShoppingList(
+        currentUser.id,
+        activeDog.id,
+        retroDays,
+      );
+      setRetroAudit(res.audit);
     } finally {
       setBusy(false);
     }
@@ -457,6 +474,62 @@ export function PlannerView() {
           </section>
 
           <section className="aura-card p-5">
+            <h2 className="m-0 text-base font-bold">{t('planner.retroAuditTitle')}</h2>
+            <p className="mt-1 mb-3 text-xs" style={{ color: 'var(--text-muted)' }}>
+              {t('planner.retroAuditHint')}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label={t('planner.retroWindowLabel')}
+                value={retroDays}
+                onChange={(e) => setRetroDays(Number(e.target.value) as 30 | 45 | 60)}
+                className="aura-input w-auto text-xs"
+              >
+                <option value={30}>30 {t('app.days')}</option>
+                <option value={45}>45 {t('app.days')}</option>
+                <option value={60}>60 {t('app.days')}</option>
+              </select>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleRetrospectiveAudit()}
+                className="aura-btn-secondary flex-1 text-xs"
+              >
+                <ShoppingCart size={15} aria-hidden="true" />
+                <span>{t('planner.retroRunCta')}</span>
+              </button>
+            </div>
+            {retroAudit && (
+              <div className="mt-3 space-y-1.5 text-xs">
+                {retroAudit.keyDeficits.length === 0 && retroAudit.overexposedProteins.length === 0 ? (
+                  <p className="m-0" style={{ color: 'var(--aura-phthalo)' }}>
+                    {t('planner.retroNoDeficits')}
+                  </p>
+                ) : (
+                  <>
+                    {retroAudit.keyDeficits.length > 0 && (
+                      <p className="m-0 font-semibold" style={{ color: 'var(--safety-verify-bg)' }}>
+                        {t('planner.retroDeficitsDetected', {
+                          deficits: retroAudit.keyDeficits.map((d) => d.code).join(', '),
+                        })}
+                      </p>
+                    )}
+                    {retroAudit.overexposedProteins.length > 0 && (
+                      <p className="m-0 font-semibold" style={{ color: 'var(--safety-forbidden-bg)' }}>
+                        {t('planner.retroOverexposureWarning', {
+                          details: retroAudit.overexposedProteins
+                            .map((p) => `${p.group} (${p.sharePercent}%)`)
+                            .join(', '),
+                        })}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </section>
+
+          <section className="aura-card p-5">
             <h2 className="m-0 text-base font-bold">{t('planner.shoppingTitle')}</h2>
             <p className="mt-1 mb-3 text-xs" style={{ color: 'var(--text-muted)' }}>
               {t('planner.shoppingPriceHint')}
@@ -490,8 +563,16 @@ export function PlannerView() {
                       </label>
                       <span className="font-display tabular-nums text-xs font-bold">
                         {t('planner.toBuyLabel')}: {item.toBuyGrams} g
+                        {item.packCount && item.packSizeGrams
+                          ? ` (${t('planner.packLabel', { count: item.packCount, size: item.packSizeGrams })})`
+                          : ''}
                       </span>
                     </div>
+                    {item.correctionReason && (
+                      <div className="mt-1 text-xs font-medium" style={{ color: 'var(--aura-phthalo)' }}>
+                        {item.correctionReason}
+                      </div>
+                    )}
                     <div className="mt-1.5 flex items-center justify-between gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
                       <span>
                         {t('planner.inStockLabel')}: {item.inStockGrams} g / Potřeba: {item.requiredGrams} g

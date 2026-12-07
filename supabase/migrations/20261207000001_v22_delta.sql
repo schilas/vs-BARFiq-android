@@ -207,3 +207,12 @@ begin
       with check (private.is_household_member(household_id));
   end if;
 end $$;
+
+-- ============================================================================
+-- 5. RETROSPECTIVE SHOPPING: RETAIL PACK SIZES & CORRECTION METADATA
+-- ============================================================================
+
+alter table public.shopping_items
+  add column if not exists pack_size_grams integer,
+  add column if not exists pack_count integer,
+  add column if not exists correction_reason text;

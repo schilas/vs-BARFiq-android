@@ -606,6 +606,9 @@ export interface ShoppingItem {
   requiredGrams: number;
   inStockGrams: number;
   toBuyGrams: number;
+  packSizeGrams?: number;
+  packCount?: number;
+  correctionReason?: string | null;
   manualPrice: number | null; // Purely optional manual entry while shopping
   isPurchased: boolean;
   syncStatus: SyncStatus;

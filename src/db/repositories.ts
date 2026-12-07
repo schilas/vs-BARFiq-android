@@ -24,6 +24,11 @@ import {
 import { aggregateMealNutrients, extractMealProvenance } from '../domain/nutritionEngine';
 import { calculateBatchPortions, createNextRecipeVersion } from '../domain/recipeBatching';
 import {
+  auditFeedingHistory,
+  generateCorrectiveShoppingList,
+  type RetrospectiveAuditReport,
+} from '../domain/retrospectiveShopping';
+import {
   COMMUNITY_VERIFICATION_THRESHOLD,
   ELIGIBILITY_ENGINE_VERSION,
   LEGAL_CONSENT_VERSION,
@@ -1461,6 +1466,73 @@ export class BarfiqRepository {
     });
 
     return { list, items };
+  }
+
+  // We audit 30-60 days of immutable snapshots and save a retail-pack-rounded corrective shopping list.
+  async generateAndSaveRetrospectiveShoppingList(
+    actorUserId: string,
+    dogId: string,
+    windowDays: 30 | 45 | 60 = 45,
+  ): Promise<{ audit: RetrospectiveAuditReport; list: ShoppingList; items: ShoppingItem[] }> {
+    await this.requireLegalConsent(actorUserId);
+    const dog = await this.db.dogs.get(dogId);
+    if (!dog) {
+      throw new Error('Pes nebyl nalezen.');
+    }
+    await this.requireHouseholdRole(dog.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const [snapshots, restrictions, stockLots, activeReservations, ctx] = await Promise.all([
+      this.db.feedingSnapshots.where('dogId').equals(dogId).toArray(),
+      this.db.dogRestrictions.where('dogId').equals(dogId).toArray(),
+      this.db.stockLots.where('householdId').equals(dog.householdId).toArray(),
+      this.db.stockReservations
+        .where('householdId')
+        .equals(dog.householdId)
+        .filter((r) => r.status === 'ACTIVE')
+        .toArray(),
+      this.buildEligibilityContext(dog.householdId),
+    ]);
+
+    const ts = nowIso();
+    const targets = calculateDogNutritionalNeeds(dog, ts.slice(0, 10));
+    const audit = auditFeedingHistory({
+      snapshots,
+      targets,
+      ctx,
+      windowDays,
+      referenceNowIso: ts,
+    });
+
+    const list: ShoppingList = {
+      id: makeId('shop-retro'),
+      householdId: dog.householdId,
+      mealPlanId: null,
+      title: `Korekční nákup (${dog.name}, ${audit.windowDays} dní)`,
+      currency: 'CZK',
+      createdAt: ts,
+      updatedAt: ts,
+      syncStatus: 'PENDING_UPLOAD',
+    };
+
+    const items = generateCorrectiveShoppingList({
+      audit,
+      dog,
+      restrictions,
+      stockLots,
+      activeReservations,
+      ctx,
+      shoppingListId: list.id,
+      householdId: dog.householdId,
+    });
+
+    await this.db.transaction('rw', [this.db.shoppingLists, this.db.shoppingItems], async () => {
+      await this.db.shoppingLists.add(list);
+      if (items.length > 0) {
+        await this.db.shoppingItems.bulkAdd(items);
+      }
+    });
+
+    return { audit, list, items };
   }
 
   async updateShoppingItem(

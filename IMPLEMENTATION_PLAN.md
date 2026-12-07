@@ -89,10 +89,10 @@ Gap analysis completed on `2026-12-07` against `barfiq_product_requirements_prom
 - [x] Verify via TDD tests (`tests/domain/ilpSolver.test.ts`, `tests/db/offlineSyncAndRepos.test.ts`, `tests/db/postgresSchema.test.ts`) and commit
 
 ### Delta Feature 2: Retrospective Shopping Engine (30-60d Audit + Retail Pack Rounding)
-- [ ] Build pure deterministic `src/domain/retrospectiveShopping.ts` auditing 30-60d immutable `FeedingSnapshot` logs for Ca:P, Zn, Cu, EPA/DHA deficits and >60% protein overexposure
-- [ ] Generate allergen-safe corrective shopping items deducting unreserved stock and rounding up to retail pack sizes (`packSizeGrams`, `packCount`)
-- [ ] Add repository persistence and Retrospective Audit & Corrective Shopping UI in `PlannerView.tsx`
-- [ ] Verify via TDD tests (`tests/domain/retrospectiveShopping.test.ts`) and commit
+- [x] Build pure deterministic `src/domain/retrospectiveShopping.ts` auditing 30-60d immutable `FeedingSnapshot` logs for Ca:P, Zn, Cu, EPA/DHA deficits and >60% protein overexposure
+- [x] Generate allergen-safe corrective shopping items deducting unreserved stock and rounding up to retail pack sizes (`packSizeGrams`, `packCount`)
+- [x] Add repository persistence and Retrospective Audit & Corrective Shopping UI in `PlannerView.tsx`
+- [x] Verify via TDD tests (`tests/domain/retrospectiveShopping.test.ts`) and commit
 
 ### Delta Feature 7: Expanded Health Tracking & Veterinary PDF Export
 - [ ] Extend `HealthEvent` with `medicationDosage`, `medicationFrequency`, `vaccineBatch`, `nextDueDate` (+ Zod schema, Dexie, SQL migration)

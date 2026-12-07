@@ -130,7 +130,15 @@
     "rotationActiveBanner": "Inteligentní rotace (1-5 dní): nově omezené nedávné proteiny pro pestrost: {{proteins}}",
     "strictInventoryOnlyLabel": "Pouze dostupné zásoby (ILP)",
     "activeLocksSummary": "Aktivní rezervační zámky skladu: {{count}} položek ({{grams}} g blokováno proti dvojí rezervaci)",
-    "releaseLocksCta": "Uvolnit zámky ({{grams}} g)"
+    "releaseLocksCta": "Uvolnit zámky ({{grams}} g)",
+    "retroAuditTitle": "Retrospektivní audit a korekční nákup (30-60 dní)",
+    "retroAuditHint": "Prověří neměnné záznamy krmení na deficity Ca:P, Zn, Cu, EPA/DHA a jednostranný protein nad 60 %.",
+    "retroWindowLabel": "Období auditu",
+    "retroRunCta": "Vygenerovat korekční nákup",
+    "retroNoDeficits": "Za sledované období nebyly zjištěny žádné kritické deficity ani přetížení jedním proteinem.",
+    "retroOverexposureWarning": "Přetížení proteinem (>60 %): {{details}}",
+    "retroDeficitsDetected": "Zjištěné deficity: {{deficits}}",
+    "packLabel": "{{count}}x {{size}} g"
   },
   "stock": {
     "title": "Domácí zásoby a výroba dávek",

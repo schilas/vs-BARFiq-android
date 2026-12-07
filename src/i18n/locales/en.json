@@ -130,7 +130,15 @@
     "rotationActiveBanner": "Intelligent rotation (1-5 days): recently fed proteins deprioritized for variety: {{proteins}}",
     "strictInventoryOnlyLabel": "Inventory only (ILP)",
     "activeLocksSummary": "Active stock reservation locks: {{count}} allocations ({{grams}} g protected from double-booking)",
-    "releaseLocksCta": "Release locks ({{grams}} g)"
+    "releaseLocksCta": "Release locks ({{grams}} g)",
+    "retroAuditTitle": "Retrospective Audit & Corrective Shopping (30-60 days)",
+    "retroAuditHint": "Audits immutable feeding snapshots for Ca:P, Zn, Cu, EPA/DHA deficits and >60% single-protein overexposure.",
+    "retroWindowLabel": "Audit window",
+    "retroRunCta": "Generate corrective shopping",
+    "retroNoDeficits": "No critical deficits or single-protein overexposures detected in this window.",
+    "retroOverexposureWarning": "Protein overexposure (>60%): {{details}}",
+    "retroDeficitsDetected": "Detected deficits: {{deficits}}",
+    "packLabel": "{{count}}x {{size}} g"
   },
   "stock": {
     "title": "Home Stock & Batch Production",
