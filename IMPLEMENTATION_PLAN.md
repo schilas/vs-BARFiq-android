@@ -101,9 +101,9 @@ Gap analysis completed on `2026-12-07` against `barfiq_product_requirements_prom
 - [x] Verify via TDD tests (`tests/lib/imageAndPdf.test.ts`, `tests/db/offlineSyncAndRepos.test.ts`) and commit
 
 ### Delta Feature 8: Community Safety Filtering (Hide/Lock Unsafe Recipes Behind Severe Warnings)
-- [ ] Add `evaluateCommunityRecipeSafety` domain helper classifying `SAFE` / `PREFERENCE_WARN` / `SEVERE_LOCK` with exact violated allergen/intolerance/vet constraints
-- [ ] Default `CatalogAndHouseholdView.tsx` to dynamically hide unsafe recipes for the active dog; lock revealed unsafe recipes behind severe UI warnings requiring explicit risk acknowledgment before unlock/save
-- [ ] Verify via TDD unit & UI tests (`tests/domain/eligibilityEngine.test.ts`, `tests/ui/barfiqFlows.test.tsx`) and commit
+- [x] Add `evaluateCommunityRecipeSafety` domain helper classifying `SAFE` / `PREFERENCE_WARN` / `SEVERE_LOCK` with exact violated allergen/intolerance/vet constraints
+- [x] Default `CatalogAndHouseholdView.tsx` to dynamically hide unsafe recipes for the active dog; lock revealed unsafe recipes behind severe UI warnings requiring explicit risk acknowledgment before unlock/save
+- [x] Verify via TDD unit & UI tests (`tests/domain/eligibilityEngine.test.ts`, `tests/ui/barfiqFlows.test.tsx`) and commit
 
 ### Delta Feature 9: Localization & GenAI Bounds (`react-i18next` CZ/EN + Determinism Audit)
 - [ ] Replace remaining hardcoded Czech UI strings across all views with `react-i18next` keys and ensure 100% CZ/EN parity (zero em/en-dashes, zero emojis)

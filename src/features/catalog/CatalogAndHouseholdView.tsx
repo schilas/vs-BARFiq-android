@@ -3,10 +3,12 @@
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  AlertTriangle,
   CheckCircle2,
   Cloud,
   Copy,
   Flag,
+  Lock,
   LogOut,
   PlusCircle,
   ShieldCheck,
@@ -18,7 +20,10 @@ import { CompressedPhotoInput } from '../../components/ui/CompressedPhotoInput';
 import { SafetyBadge } from '../../components/ui/SafetyBadge';
 import { useAppContext } from '../../context/AppContext';
 import { pruneHistoricalLocalCache } from '../../db/syncEngine';
-import { checkEligibility } from '../../domain/eligibilityEngine';
+import {
+  checkEligibility,
+  evaluateCommunityRecipeSafety,
+} from '../../domain/eligibilityEngine';
 import {
   getSupabaseConfig,
   saveSupabaseRuntimeConfig,
@@ -52,7 +57,9 @@ export function CatalogAndHouseholdView() {
   const [rawLabelText, setRawLabelText] = useState('Hovězí svalovina 100 %');
   const [labelPhotoDataUrl, setLabelPhotoDataUrl] = useState<string | null>(null);
   const [labelPhotoStoragePath, setLabelPhotoStoragePath] = useState<string | null>(null);
-  const [onlySafeRecipes, setOnlySafeRecipes] = useState(false);
+  // We hide unsafe community recipes by default so strict allergens and vet bans never slip into view unguarded.
+  const [onlySafeRecipes, setOnlySafeRecipes] = useState(true);
+  const [unlockedRecipeIds, setUnlockedRecipeIds] = useState<Record<string, boolean>>({});
   const [feedback, setFeedback] = useState<string | null>(null);
 
   // Household sharing state
@@ -442,61 +449,149 @@ export function CatalogAndHouseholdView() {
         </section>
       </div>
 
-      {/* Phase 3: Community Recipe Gallery Auto-Filtered for Active Dog */}
+      {/* Community Recipe Gallery: dynamically hides or locks unsafe recipes behind severe warnings */}
       <section className="aura-card p-5">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="m-0 text-lg font-bold">{t('catalog.communityRecipesTitle')}</h2>
-          <label className="inline-flex cursor-pointer items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={onlySafeRecipes}
-              onChange={(e) => setOnlySafeRecipes(e.target.checked)}
-              className="h-4 w-4 accent-[#0A5E4E]"
-            />
-            <span>{t('catalog.onlySafeFilter')}</span>
-          </label>
-        </div>
+        {(() => {
+          const evaluatedRecipes = communityRecipes.map((rec) => ({
+            rec,
+            gate: evaluateCommunityRecipeSafety(rec.activeVersionId, restrictions, ctx),
+          }));
+          const hiddenUnsafeCount = evaluatedRecipes.filter(
+            ({ gate }) => gate.isHiddenByDefault,
+          ).length;
+          const visibleRecipes = evaluatedRecipes.filter(({ gate }) =>
+            onlySafeRecipes ? !gate.isHiddenByDefault : true,
+          );
 
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {communityRecipes
-            .map((rec) => ({
-              rec,
-              verdict: checkEligibility('RECIPE_VERSION', rec.activeVersionId, restrictions, ctx),
-            }))
-            .filter(({ verdict }) => (!onlySafeRecipes ? true : verdict.canAutoPlan))
-            .map(({ rec, verdict }) => (
-              <div
-                key={rec.id}
-                className="flex flex-col justify-between gap-3 rounded-lg border p-3.5"
-                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
-              >
-                <div>
-                  <div className="mb-1 flex items-start justify-between gap-2">
-                    <strong className="text-sm">{rec.name}</strong>
-                    <SafetyBadge status={verdict.status} />
-                  </div>
-                  <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                    {rec.description}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await repo.copyCommunityRecipeToHousehold(
-                      currentUser.id,
-                      rec.id,
-                      activeHouseholdId,
-                    );
-                    setFeedback(`Recept "${rec.name}" uložen do vaší domácnosti.`);
-                  }}
-                  className="aura-btn-secondary text-xs"
-                >
-                  <Copy size={14} aria-hidden="true" />
-                  <span>{t('catalog.saveRecipeToHousehold')}</span>
-                </button>
+          return (
+            <>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="m-0 text-lg font-bold">{t('catalog.communityRecipesTitle')}</h2>
+                <label className="inline-flex cursor-pointer items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={onlySafeRecipes}
+                    onChange={(e) => setOnlySafeRecipes(e.target.checked)}
+                    className="h-4 w-4 accent-[#0A5E4E]"
+                  />
+                  <span>{t('catalog.onlySafeFilter')}</span>
+                </label>
               </div>
-            ))}
-        </div>
+
+              {hiddenUnsafeCount > 0 && onlySafeRecipes && (
+                <div
+                  role="status"
+                  className="mb-3 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium"
+                  style={{
+                    borderColor: '#B91C1C',
+                    backgroundColor: 'rgba(185, 28, 28, 0.08)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <Lock size={14} className="shrink-0 text-[#B91C1C]" aria-hidden="true" />
+                  <span>{t('catalog.hiddenUnsafeRecipesBanner', { count: hiddenUnsafeCount })}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {visibleRecipes.map(({ rec, gate }) => {
+                  const isLocked = gate.isLockedBehindWarning;
+                  const isUnlockedByUser = Boolean(unlockedRecipeIds[rec.id]);
+                  const saveBlocked = isLocked && !isUnlockedByUser;
+
+                  return (
+                    <div
+                      key={rec.id}
+                      className="flex flex-col justify-between gap-3 rounded-lg border p-3.5"
+                      style={{
+                        borderColor: isLocked ? '#B91C1C' : 'var(--border-subtle)',
+                        backgroundColor: isLocked
+                          ? 'rgba(185, 28, 28, 0.06)'
+                          : 'var(--bg-elevated)',
+                      }}
+                    >
+                      <div className="space-y-2">
+                        <div className="mb-1 flex items-start justify-between gap-2">
+                          <strong className="inline-flex items-center gap-1.5 text-sm">
+                            {isLocked && (
+                              <Lock size={14} className="shrink-0 text-[#B91C1C]" aria-hidden="true" />
+                            )}
+                            <span>{rec.name}</span>
+                          </strong>
+                          <SafetyBadge status={gate.eligibility.status} />
+                        </div>
+                        <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                          {rec.description}
+                        </p>
+
+                        {isLocked && (
+                          <div
+                            role="alert"
+                            className="space-y-2 rounded-md border p-2.5 text-xs"
+                            style={{
+                              borderColor: '#B91C1C',
+                              backgroundColor: 'rgba(185, 28, 28, 0.12)',
+                            }}
+                          >
+                            <div className="flex items-center gap-1.5 font-bold text-[#991B1B] dark:text-[#FCA5A5]">
+                              <AlertTriangle size={14} className="shrink-0" aria-hidden="true" />
+                              <span>{t('catalog.severeLockTitle')}</span>
+                            </div>
+                            <ul className="m-0 list-disc pl-4 space-y-0.5 text-[11px]">
+                              {gate.violatedConstraints.map((reason) => (
+                                <li key={reason}>{reason}</li>
+                              ))}
+                            </ul>
+                            <label className="flex cursor-pointer items-start gap-2 pt-1 text-[11px] font-medium">
+                              <input
+                                type="checkbox"
+                                checked={isUnlockedByUser}
+                                onChange={(e) =>
+                                  setUnlockedRecipeIds((prev) => ({
+                                    ...prev,
+                                    [rec.id]: e.target.checked,
+                                  }))
+                                }
+                                className="mt-0.5 h-3.5 w-3.5 accent-[#B91C1C]"
+                              />
+                              <span>{t('catalog.severeLockAcknowledge')}</span>
+                            </label>
+                          </div>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={saveBlocked}
+                        onClick={async () => {
+                          if (saveBlocked) return;
+                          await repo.copyCommunityRecipeToHousehold(
+                            currentUser.id,
+                            rec.id,
+                            activeHouseholdId,
+                          );
+                          setFeedback(`Recept "${rec.name}" uložen do vaší domácnosti.`);
+                        }}
+                        className="aura-btn-secondary text-xs disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {saveBlocked ? (
+                          <Lock size={14} aria-hidden="true" />
+                        ) : (
+                          <Copy size={14} aria-hidden="true" />
+                        )}
+                        <span>
+                          {saveBlocked
+                            ? t('catalog.lockedRecipeCta')
+                            : t('catalog.saveRecipeToHousehold')}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          );
+        })()}
       </section>
 
       {/* Household Sharing (Owner / Admin / Member) + Supabase Cloud Settings + Consent Receipt */}

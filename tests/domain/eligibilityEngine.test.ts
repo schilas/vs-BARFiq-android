@@ -7,6 +7,7 @@ import {
 } from '../../src/data/catalogSeed';
 import {
   checkEligibility,
+  evaluateCommunityRecipeSafety,
   evaluatePlansAfterRestrictionChange,
   type EligibilityCatalogContext,
 } from '../../src/domain/eligibilityEngine';
@@ -258,5 +259,56 @@ describe('eligibilityEngine recursive safety constraints', () => {
     expect(checkEligibility('CATALOG_ITEM', 'cat-imp-kachna-cela-mleta', poultryBan, ctx).status).toBe(
       'FORBIDDEN',
     );
+  });
+
+  it('hides and locks community recipes behind severe warnings when ingredients violate strict allergens, intolerances, or medical bans', () => {
+    const chickenRecipe: RecipeVersion = {
+      id: 'rv-comm-chicken',
+      recipeId: 'rec-comm-chicken',
+      versionNumber: 1,
+      lines: [
+        { id: 'l1', refKind: 'INGREDIENT', refId: 'ing-chicken-breast', grams: 500 },
+        { id: 'l2', refKind: 'INGREDIENT', refId: 'ing-beef-liver', grams: 50 },
+      ],
+      rawTotalGrams: 550,
+      yieldGrams: 550,
+      defaultPortions: 2,
+      notes: '',
+      createdAt: '2026-12-01T00:00:00Z',
+      syncStatus: 'SYNCED',
+    };
+    const lambRecipe: RecipeVersion = {
+      id: 'rv-comm-lamb',
+      recipeId: 'rec-comm-lamb',
+      versionNumber: 1,
+      lines: [{ id: 'l3', refKind: 'INGREDIENT', refId: 'ing-lamb-shoulder', grams: 500 }],
+      rawTotalGrams: 500,
+      yieldGrams: 500,
+      defaultPortions: 2,
+      notes: '',
+      createdAt: '2026-12-01T00:00:00Z',
+      syncStatus: 'SYNCED',
+    };
+    const ctx = buildContext({
+      recipeVersionsById: {
+        'rv-comm-chicken': chickenRecipe,
+        'rv-comm-lamb': lambRecipe,
+      },
+    });
+    const strictRestrictions = [
+      makeRestriction({ restrictionType: 'VET_DIET_BAN', allergenGroup: 'POULTRY' }),
+    ];
+
+    const lockedGate = evaluateCommunityRecipeSafety('rv-comm-chicken', strictRestrictions, ctx);
+    expect(lockedGate.isHiddenByDefault).toBe(true);
+    expect(lockedGate.isLockedBehindWarning).toBe(true);
+    expect(lockedGate.severityLevel).toBe('SEVERE_LOCK');
+    expect(lockedGate.violatedConstraints.length).toBeGreaterThan(0);
+
+    const safeGate = evaluateCommunityRecipeSafety('rv-comm-lamb', strictRestrictions, ctx);
+    expect(safeGate.isHiddenByDefault).toBe(false);
+    expect(safeGate.isLockedBehindWarning).toBe(false);
+    expect(safeGate.severityLevel).toBe('SAFE');
+    expect(safeGate.violatedConstraints).toHaveLength(0);
   });
 });

@@ -321,3 +321,63 @@ export function evaluatePlansAfterRestrictionChange(
     reasonsByMealId,
   };
 }
+
+export type CommunitySafetySeverity = 'SAFE' | 'PREFERENCE_WARN' | 'SEVERE_LOCK';
+
+export interface CommunityRecipeSafetyGate {
+  eligibility: EligibilityResult;
+  isHiddenByDefault: boolean;
+  isLockedBehindWarning: boolean;
+  severityLevel: CommunitySafetySeverity;
+  violatedConstraints: string[];
+}
+
+// We guard the community recipe gallery like a bouncer checking an allergy card at the door.
+// Any recipe containing a strict allergen, intolerance, vet ban, or unverified mix stays hidden by default
+// and locked behind a severe warning until the owner explicitly acknowledges the danger.
+export function evaluateCommunityRecipeSafety(
+  recipeVersionId: string,
+  restrictions: DogRestriction[],
+  ctx: EligibilityCatalogContext,
+): CommunityRecipeSafetyGate {
+  const eligibility = checkEligibility('RECIPE_VERSION', recipeVersionId, restrictions, ctx);
+
+  // We build a clear list of every broken safety rule so the owner sees exactly why a recipe is locked.
+  const violatedConstraints = Array.from(
+    new Set(
+      eligibility.conflicts.map((conflict) => {
+        const ruleTag = conflict.restrictionType ?? conflict.reasonCode;
+        const trace = conflict.tracePath.join(' -> ');
+        return `${ruleTag}: ${conflict.matchedLabel} (${trace})`;
+      }),
+    ),
+  );
+
+  if (eligibility.status === 'FORBIDDEN' || eligibility.status === 'CANNOT_VERIFY') {
+    return {
+      eligibility,
+      isHiddenByDefault: true,
+      isLockedBehindWarning: true,
+      severityLevel: 'SEVERE_LOCK',
+      violatedConstraints,
+    };
+  }
+
+  if (eligibility.status === 'PREFERENCE_ONLY') {
+    return {
+      eligibility,
+      isHiddenByDefault: false,
+      isLockedBehindWarning: false,
+      severityLevel: 'PREFERENCE_WARN',
+      violatedConstraints,
+    };
+  }
+
+  return {
+    eligibility,
+    isHiddenByDefault: false,
+    isLockedBehindWarning: false,
+    severityLevel: 'SAFE',
+    violatedConstraints: [],
+  };
+}
