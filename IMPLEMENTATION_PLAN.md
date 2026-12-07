@@ -95,10 +95,10 @@ Gap analysis completed on `2026-12-07` against `barfiq_product_requirements_prom
 - [x] Verify via TDD tests (`tests/domain/retrospectiveShopping.test.ts`) and commit
 
 ### Delta Feature 7: Expanded Health Tracking & Veterinary PDF Export
-- [ ] Extend `HealthEvent` with `medicationDosage`, `medicationFrequency`, `vaccineBatch`, `nextDueDate` (+ Zod schema, Dexie, SQL migration)
-- [ ] Add contextual Symptom severity, Medication dosage/frequency, and Vaccination batch/next-due UI fields in `DogsAndHealthView.tsx`
-- [ ] Expand `vetReportPdf.ts` with dedicated Symptoms, Medications (with dosages), Vaccinations, and EPA/DHA sections
-- [ ] Verify via TDD tests (`tests/lib/imageAndPdf.test.ts`, `tests/db/offlineSyncAndRepos.test.ts`) and commit
+- [x] Extend `HealthEvent` with `medicationDosage`, `medicationFrequency`, `vaccineBatch`, `nextDueDate` (+ Zod schema, Dexie, SQL migration)
+- [x] Add contextual Symptom severity, Medication dosage/frequency, and Vaccination batch/next-due UI fields in `DogsAndHealthView.tsx`
+- [x] Expand `vetReportPdf.ts` with dedicated Symptoms, Medications (with dosages), Vaccinations, and EPA/DHA sections
+- [x] Verify via TDD tests (`tests/lib/imageAndPdf.test.ts`, `tests/db/offlineSyncAndRepos.test.ts`) and commit
 
 ### Delta Feature 8: Community Safety Filtering (Hide/Lock Unsafe Recipes Behind Severe Warnings)
 - [ ] Add `evaluateCommunityRecipeSafety` domain helper classifying `SAFE` / `PREFERENCE_WARN` / `SEVERE_LOCK` with exact violated allergen/intolerance/vet constraints

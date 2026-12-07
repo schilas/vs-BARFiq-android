@@ -172,6 +172,11 @@ export function generateVetReportPdf(input: VetReportPdfInput): VetReportPdfResu
         ? `Obdobi: ${periodBalance.daysCount} dnu | Prumer: ${periodBalance.dailyAverageGrams} g/den | Pomer Ca:P: ${periodBalance.caToPRatio ?? 'nezname'} (${periodBalance.caToPRatioStatus})`
         : `Period: ${periodBalance.daysCount} days | Avg: ${periodBalance.dailyAverageGrams} g/day | Ca:P Ratio: ${periodBalance.caToPRatio ?? 'unknown'} (${periodBalance.caToPRatioStatus})`,
     );
+    addLine(
+      isCs
+        ? `Omega-3 EPA/DHA: EPA ${periodBalance.omega3Breakdown.epaDailyMg ?? 'nezname'} mg/den | DHA ${periodBalance.omega3Breakdown.dhaDailyMg ?? 'nezname'} mg/den | Celkem EPA+DHA ${periodBalance.omega3Breakdown.epaPlusDhaDailyMg ?? 'nezname'} mg/den [${periodBalance.omega3Breakdown.status}]`
+        : `Omega-3 EPA/DHA: EPA ${periodBalance.omega3Breakdown.epaDailyMg ?? 'unknown'} mg/day | DHA ${periodBalance.omega3Breakdown.dhaDailyMg ?? 'unknown'} mg/day | Combined EPA+DHA ${periodBalance.omega3Breakdown.epaPlusDhaDailyMg ?? 'unknown'} mg/day [${periodBalance.omega3Breakdown.status}]`,
+    );
     for (const key of LAYER_1_MICRONUTRIENT_KEYS) {
       const def = NUTRIENT_DEFINITIONS_BY_KEY[key];
       const evalRow = periodBalance.nutrients[key];
@@ -202,7 +207,7 @@ export function generateVetReportPdf(input: VetReportPdfInput): VetReportPdfResu
   }
   y += 2;
 
-  // Section 4: Weight & Health Log
+  // Section 4: Weight History & Expanded Health Journal (Symptoms, Medications w/ Dosages, Vaccinations, Stool/Vet)
   addHeading(isCs ? '4. Historie hmotnosti a zdravotni denik' : '4. Weight History & Health Journal');
   for (const w of weights.slice(0, 12)) {
     addLine(`- ${w.recordedAt.slice(0, 10)}: ${w.weightKg} kg | BCS ${w.bcs}/9 | MCS ${w.mcs}${w.notes ? ` - ${w.notes}` : ''}`);
@@ -210,10 +215,49 @@ export function generateVetReportPdf(input: VetReportPdfInput): VetReportPdfResu
   if (healthEvents.length === 0) {
     addLine(isCs ? 'Zadne zdravotni zaznamy.' : 'No health events recorded.');
   } else {
-    for (const ev of healthEvents.slice(0, 20)) {
-      const stoolPart = ev.stoolScore !== null ? ` | ${isCs ? 'Stolice' : 'Stool'} ${ev.stoolScore}/7` : '';
-      const sevPart = ev.severity !== null ? ` | ${isCs ? 'Zavaznost' : 'Severity'} ${ev.severity}/5` : '';
-      addLine(`- ${ev.occurredAt.slice(0, 10)} [${ev.eventType}] ${ev.title}${stoolPart}${sevPart}${ev.notes ? `: ${ev.notes}` : ''}`);
+    const symptoms = healthEvents.filter((e) => e.eventType === 'SYMPTOM');
+    const medications = healthEvents.filter((e) => e.eventType === 'MEDICATION');
+    const vaccinations = healthEvents.filter((e) => e.eventType === 'VACCINATION');
+    const otherEvents = healthEvents.filter(
+      (e) => e.eventType === 'STOOL' || e.eventType === 'VET_VISIT',
+    );
+
+    if (symptoms.length > 0) {
+      y += 1.5;
+      addLine(isCs ? 'Priznaky:' : 'Symptoms:');
+      for (const ev of symptoms.slice(0, 15)) {
+        const sevPart = ev.severity !== null ? ` | ${isCs ? 'Zavaznost' : 'Severity'} ${ev.severity}/5` : '';
+        addLine(`  - ${ev.occurredAt.slice(0, 10)} ${ev.title}${sevPart}${ev.notes ? `: ${ev.notes}` : ''}`);
+      }
+    }
+
+    if (medications.length > 0) {
+      y += 1.5;
+      addLine(isCs ? 'Leky a davkovani:' : 'Medications & Dosages:');
+      for (const ev of medications.slice(0, 15)) {
+        const dosePart = ev.medicationDosage ? ` | ${isCs ? 'Davka' : 'Dosage'}: ${ev.medicationDosage}` : '';
+        const freqPart = ev.medicationFrequency ? ` (${ev.medicationFrequency})` : '';
+        addLine(`  - ${ev.occurredAt.slice(0, 10)} ${ev.title}${dosePart}${freqPart}${ev.notes ? `: ${ev.notes}` : ''}`);
+      }
+    }
+
+    if (vaccinations.length > 0) {
+      y += 1.5;
+      addLine(isCs ? 'Ockovani:' : 'Vaccinations:');
+      for (const ev of vaccinations.slice(0, 15)) {
+        const batchPart = ev.vaccineBatch ? ` | ${isCs ? 'Sarze' : 'Batch'}: ${ev.vaccineBatch}` : '';
+        const duePart = ev.nextDueDate ? ` | ${isCs ? 'Pristi preockovani' : 'Next due'}: ${ev.nextDueDate}` : '';
+        addLine(`  - ${ev.occurredAt.slice(0, 10)} ${ev.title}${batchPart}${duePart}${ev.notes ? `: ${ev.notes}` : ''}`);
+      }
+    }
+
+    if (otherEvents.length > 0) {
+      y += 1.5;
+      addLine(isCs ? 'Stolice a veterinarni navstevy:' : 'Stool & Veterinary Visits:');
+      for (const ev of otherEvents.slice(0, 15)) {
+        const stoolPart = ev.stoolScore !== null ? ` | ${isCs ? 'Stolice' : 'Stool'} ${ev.stoolScore}/7` : '';
+        addLine(`  - ${ev.occurredAt.slice(0, 10)} [${ev.eventType}] ${ev.title}${stoolPart}${ev.notes ? `: ${ev.notes}` : ''}`);
+      }
     }
   }
 

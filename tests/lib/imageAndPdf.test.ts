@@ -112,6 +112,52 @@ describe('vetReportPdf generator', () => {
         attachmentStoragePath: null,
         syncStatus: 'SYNCED',
       },
+      {
+        id: 'h2',
+        householdId: dog.householdId,
+        dogId: dog.id,
+        eventType: 'SYMPTOM',
+        occurredAt: '2026-12-02T09:00:00Z',
+        title: 'Svedeni usniho boltce',
+        stoolScore: null,
+        severity: 4,
+        notes: 'Po nahodnem pozreni drubeziho pamlsku',
+        attachmentDataUrl: null,
+        attachmentStoragePath: null,
+        syncStatus: 'SYNCED',
+      },
+      {
+        id: 'h3',
+        householdId: dog.householdId,
+        dogId: dog.id,
+        eventType: 'MEDICATION',
+        occurredAt: '2026-12-02T10:00:00Z',
+        title: 'Apoquel',
+        stoolScore: null,
+        severity: null,
+        medicationDosage: '16 mg',
+        medicationFrequency: '1x denne',
+        notes: 'Podavano s jidlem',
+        attachmentDataUrl: null,
+        attachmentStoragePath: null,
+        syncStatus: 'SYNCED',
+      },
+      {
+        id: 'h4',
+        householdId: dog.householdId,
+        dogId: dog.id,
+        eventType: 'VACCINATION',
+        occurredAt: '2026-11-15T14:00:00Z',
+        title: 'Nobivac Rabies',
+        stoolScore: null,
+        severity: null,
+        vaccineBatch: 'RAB-2026-99',
+        nextDueDate: '2027-11-15',
+        notes: 'Bez reakce',
+        attachmentDataUrl: null,
+        attachmentStoragePath: null,
+        syncStatus: 'SYNCED',
+      },
     ];
 
     const pdfResult = generateVetReportPdf({
@@ -130,5 +176,16 @@ describe('vetReportPdf generator', () => {
     expect(header).toBe('%PDF-');
     expect(pdfResult.bytes.byteLength).toBeGreaterThan(800);
     expect(pdfResult.fileName).toContain('Baryk');
+
+    // Verify symptoms, medication dosage/frequency, and vaccination batch/next-due date are exported into the vet PDF!
+    const rawPdfText = new TextDecoder('latin1').decode(pdfResult.bytes);
+    expect(rawPdfText).toContain('Apoquel');
+    expect(rawPdfText).toContain('16 mg');
+    expect(rawPdfText).toContain('1x denne');
+    expect(rawPdfText).toContain('Nobivac Rabies');
+    expect(rawPdfText).toContain('RAB-2026-99');
+    expect(rawPdfText).toContain('2027-11-15');
+    expect(rawPdfText).toContain('Svedeni usniho boltce');
+    expect(rawPdfText).toContain('4/5');
   });
 });

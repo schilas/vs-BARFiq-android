@@ -1588,6 +1588,10 @@ export class BarfiqRepository {
       title: string;
       stoolScore: number | null;
       severity: number | null;
+      medicationDosage?: string | null;
+      medicationFrequency?: string | null;
+      vaccineBatch?: string | null;
+      nextDueDate?: string | null;
       notes: string;
       attachmentDataUrl?: string | null;
       attachmentStoragePath?: string | null;
@@ -1605,6 +1609,10 @@ export class BarfiqRepository {
       title: input.title.trim(),
       stoolScore: input.stoolScore,
       severity: input.severity,
+      medicationDosage: input.medicationDosage?.trim() || null,
+      medicationFrequency: input.medicationFrequency?.trim() || null,
+      vaccineBatch: input.vaccineBatch?.trim() || null,
+      nextDueDate: input.nextDueDate?.trim() || null,
       notes: input.notes.trim(),
       attachmentDataUrl: input.attachmentDataUrl ?? null,
       attachmentStoragePath: input.attachmentStoragePath ?? null,

@@ -642,6 +642,10 @@ export interface HealthEvent {
   title: string;
   stoolScore: number | null; // 1 (very hard) to 7 (watery), ideal 2-3
   severity: number | null; // 1 to 5
+  medicationDosage?: string | null; // e.g. "16 mg", "1 tablet"
+  medicationFrequency?: string | null; // e.g. "2x daily"
+  vaccineBatch?: string | null;
+  nextDueDate?: string | null; // YYYY-MM-DD booster/re-dose reminder
   notes: string;
   attachmentDataUrl: string | null;
   attachmentStoragePath: string | null;

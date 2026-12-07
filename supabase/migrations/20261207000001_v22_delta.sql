@@ -216,3 +216,13 @@ alter table public.shopping_items
   add column if not exists pack_size_grams integer,
   add column if not exists pack_count integer,
   add column if not exists correction_reason text;
+
+-- ============================================================================
+-- 6. EXPANDED HEALTH TRACKING: MEDICATION DOSAGES & VACCINATION BOOSTERS
+-- ============================================================================
+
+alter table public.health_events
+  add column if not exists medication_dosage text,
+  add column if not exists medication_frequency text,
+  add column if not exists vaccine_batch text,
+  add column if not exists next_due_date date;

@@ -84,6 +84,11 @@ export function DogsAndHealthView() {
   const [healthType, setHealthType] = useState<HealthEventType>('STOOL');
   const [healthTitle, setHealthTitle] = useState('');
   const [stoolScore, setStoolScore] = useState('2');
+  const [symptomSeverity, setSymptomSeverity] = useState('3');
+  const [medDosage, setMedDosage] = useState('');
+  const [medFrequency, setMedFrequency] = useState('');
+  const [vaccineBatch, setVaccineBatch] = useState('');
+  const [nextDueDate, setNextDueDate] = useState('');
   const [healthNotes, setHealthNotes] = useState('');
   const [healthAttachmentDataUrl, setHealthAttachmentDataUrl] = useState<string | null>(null);
   const [pdfFeedback, setPdfFeedback] = useState<string | null>(null);
@@ -242,11 +247,19 @@ export function DogsAndHealthView() {
       occurredAt: new Date().toISOString(),
       title: healthTitle,
       stoolScore: healthType === 'STOOL' ? Number(stoolScore) : null,
-      severity: healthType === 'SYMPTOM' ? 3 : null,
+      severity: healthType === 'SYMPTOM' ? Math.min(5, Math.max(1, Number(symptomSeverity) || 3)) : null,
+      medicationDosage: healthType === 'MEDICATION' ? medDosage || null : null,
+      medicationFrequency: healthType === 'MEDICATION' ? medFrequency || null : null,
+      vaccineBatch: healthType === 'VACCINATION' ? vaccineBatch || null : null,
+      nextDueDate: healthType === 'VACCINATION' || healthType === 'MEDICATION' ? nextDueDate || null : null,
       notes: healthNotes,
       attachmentDataUrl: healthAttachmentDataUrl,
     });
     setHealthTitle('');
+    setMedDosage('');
+    setMedFrequency('');
+    setVaccineBatch('');
+    setNextDueDate('');
     setHealthNotes('');
     setHealthAttachmentDataUrl(null);
   };
@@ -829,7 +842,60 @@ export function DogsAndHealthView() {
                       placeholder="1-7"
                     />
                   )}
+                  {healthType === 'SYMPTOM' && (
+                    <input
+                      type="number"
+                      min={1}
+                      max={5}
+                      aria-label={t('dogs.symptomSeverityLabel')}
+                      value={symptomSeverity}
+                      onChange={(e) => setSymptomSeverity(e.target.value)}
+                      className="aura-input tabular-nums"
+                      placeholder="1-5"
+                    />
+                  )}
                 </div>
+
+                {healthType === 'MEDICATION' && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      aria-label={t('dogs.medicationDosageLabel')}
+                      value={medDosage}
+                      onChange={(e) => setMedDosage(e.target.value)}
+                      placeholder={t('dogs.medicationDosageLabel')}
+                      className="aura-input text-sm"
+                    />
+                    <input
+                      type="text"
+                      aria-label={t('dogs.medicationFrequencyLabel')}
+                      value={medFrequency}
+                      onChange={(e) => setMedFrequency(e.target.value)}
+                      placeholder={t('dogs.medicationFrequencyLabel')}
+                      className="aura-input text-sm"
+                    />
+                  </div>
+                )}
+
+                {healthType === 'VACCINATION' && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      aria-label={t('dogs.vaccineBatchLabel')}
+                      value={vaccineBatch}
+                      onChange={(e) => setVaccineBatch(e.target.value)}
+                      placeholder={t('dogs.vaccineBatchLabel')}
+                      className="aura-input text-sm"
+                    />
+                    <input
+                      type="date"
+                      aria-label={t('dogs.nextDueDateLabel')}
+                      value={nextDueDate}
+                      onChange={(e) => setNextDueDate(e.target.value)}
+                      className="aura-input text-sm"
+                    />
+                  </div>
+                )}
                 <input
                   type="text"
                   required
@@ -866,6 +932,11 @@ export function DogsAndHealthView() {
                       {ev.occurredAt.slice(0, 10)} [{t(`dogs.event${ev.eventType}`)}] {ev.title}
                     </strong>
                     {ev.stoolScore !== null && ` | Skóre ${ev.stoolScore}/7`}
+                    {ev.severity !== null && ` | ${ev.severity}/5`}
+                    {ev.medicationDosage && ` | ${ev.medicationDosage}`}
+                    {ev.medicationFrequency && ` (${ev.medicationFrequency})`}
+                    {ev.vaccineBatch && ` | ${ev.vaccineBatch}`}
+                    {ev.nextDueDate && ` | ${t('dogs.nextDueDateLabel')}: ${ev.nextDueDate}`}
                     {ev.notes && <div style={{ color: 'var(--text-muted)' }}>{ev.notes}</div>}
                   </div>
                 ))}

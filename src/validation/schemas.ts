@@ -63,6 +63,22 @@ export const BatchProductionInputSchema = z.object({
 });
 
 // We allow only safe photo formats and cap raw camera uploads before compression runs.
+export const HealthEventInputSchema = z.object({
+  eventType: z.enum(['STOOL', 'SYMPTOM', 'MEDICATION', 'VACCINATION', 'VET_VISIT']),
+  title: z.string().trim().min(1, 'Zadejte název zdravotního záznamu').max(140),
+  stoolScore: z.number().int().min(1).max(7).nullable().optional(),
+  severity: z.number().int().min(1).max(5).nullable().optional(),
+  medicationDosage: z.string().trim().max(80).nullable().optional(),
+  medicationFrequency: z.string().trim().max(80).nullable().optional(),
+  vaccineBatch: z.string().trim().max(60).nullable().optional(),
+  nextDueDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable()
+    .optional(),
+  notes: z.string().max(1000).default(''),
+});
+
 export const ALLOWED_IMAGE_MIME_TYPES = [
   'image/jpeg',
   'image/png',
