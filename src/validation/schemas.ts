@@ -21,6 +21,8 @@ export const DogProfileInputSchema = z.object({
   activityLevel: z.enum(['LOW', 'NORMAL', 'HIGH', 'WORKING_SPORT']),
   bcs: z.number().int().min(1).max(9),
   mcs: z.enum(['NORMAL', 'MILD_LOSS', 'MODERATE_LOSS', 'SEVERE_LOSS']),
+  dietStyle: z.enum(['BARF_CLASSIC', 'PREY_80_10_10', 'MONOPROTEIN']).optional(),
+  monoproteinSource: z.string().nullable().optional(),
 });
 
 // We check community product submissions before publishing them to the shared catalog.

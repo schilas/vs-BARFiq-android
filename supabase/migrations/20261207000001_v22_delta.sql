@@ -64,3 +64,21 @@ drop trigger if exists trg_product_composition_versions_immutable on public.prod
 create trigger trg_product_composition_versions_immutable
   before update on public.product_composition_versions
   for each row execute function public.prevent_immutable_version_mutation();
+
+-- ============================================================================
+-- 3. DIET STYLES (PREY 80/10/10, MONOPROTEIN) & CUSTOM MEAL SLOT ROUTINES
+-- ============================================================================
+
+alter table public.dogs
+  add column if not exists diet_style text not null default 'BARF_CLASSIC'
+    check (diet_style in ('BARF_CLASSIC', 'PREY_80_10_10', 'MONOPROTEIN')),
+  add column if not exists monoprotein_source text references public.allergen_groups(id),
+  add column if not exists meal_slot_routines_json jsonb not null default '[]'::jsonb;
+
+alter table public.dog_profile_versions
+  add column if not exists diet_style text not null default 'BARF_CLASSIC',
+  add column if not exists monoprotein_source text,
+  add column if not exists meal_slot_routines_json jsonb not null default '[]'::jsonb;
+
+alter table public.planned_meals
+  add column if not exists slot_name text;

@@ -1,12 +1,14 @@
 // We assemble repeatable multi-day BARF menus that honor hard safety walls, expiring stock, and balanced nutrition.
 // Zero randomness is used so identical household inputs always generate the exact same meal plan.
 import type {
+  AllergenGroupKey,
   Dog,
   DogNutritionalTargets,
   DogRestriction,
   Ingredient,
   IngredientCategory,
   MealPlan,
+  MealSlotRoutine,
   PlannedMeal,
   PlannedMealItem,
   ShoppingItem,
@@ -37,14 +39,30 @@ function addDaysIso(startDateIso: string, offsetDays: number): string {
   return date.toISOString().slice(0, 10);
 }
 
+// We check whether an ingredient respects a dog's Monoprotein elimination rule so zero foreign animal proteins sneak in.
+function matchesMonoproteinRule(
+  ing: Ingredient,
+  monoproteinSource: AllergenGroupKey | null | undefined,
+): boolean {
+  if (!monoproteinSource) {
+    return true;
+  }
+  // Plant-only foods and mineral supplements carry zero animal protein allergens and remain allowed unless restricted.
+  if (ing.allergenGroups.length === 0) {
+    return true;
+  }
+  return ing.allergenGroups.includes(monoproteinSource);
+}
+
 // We filter the pantry down to verified, non-forbidden choices, ranking preferred foods ahead of soft dislikes.
 function getSafeIngredientsByCategory(
   category: IngredientCategory,
   restrictions: DogRestriction[],
   ctx: EligibilityCatalogContext,
+  monoproteinSource?: AllergenGroupKey | null,
 ): Ingredient[] {
   const all = Object.values(ctx.ingredientsById)
-    .filter((ing) => ing.category === category)
+    .filter((ing) => ing.category === category && matchesMonoproteinRule(ing, monoproteinSource))
     .sort((a, b) => a.id.localeCompare(b.id));
 
   const suitable: Ingredient[] = [];
@@ -72,6 +90,7 @@ function pickItemWithStockPreference(
   safeLotsFefo: StockLot[],
   restrictions: DogRestriction[],
   ctx: EligibilityCatalogContext,
+  monoproteinSource?: AllergenGroupKey | null,
 ): { refKind: 'INGREDIENT' | 'STOCK_LOT'; refId: string; label: string; grams: number } | null {
   const safeGrams = Math.max(1, Math.round(neededGrams));
 
@@ -83,7 +102,7 @@ function pickItemWithStockPreference(
     }
     if (lot.refKind === 'INGREDIENT') {
       const ing = ctx.ingredientsById[lot.refId];
-      if (ing && ing.category === category) {
+      if (ing && ing.category === category && matchesMonoproteinRule(ing, monoproteinSource)) {
         const take = Math.min(safeGrams, Math.round(available));
         virtualStockGrams.set(lot.id, available - take);
         return {
@@ -97,7 +116,7 @@ function pickItemWithStockPreference(
   }
 
   // Otherwise rotate deterministically across safe raw ingredients for natural variety.
-  const candidates = getSafeIngredientsByCategory(category, restrictions, ctx);
+  const candidates = getSafeIngredientsByCategory(category, restrictions, ctx, monoproteinSource);
   if (candidates.length === 0) {
     return null;
   }
@@ -110,11 +129,28 @@ function pickItemWithStockPreference(
   };
 }
 
+// We build default daily feeding slots when the owner has not defined custom meal-slot routines.
+function resolveMealSlotRoutines(dog: Dog, mealsPerDay: number): MealSlotRoutine[] | null {
+  if (dog.mealSlotRoutines && dog.mealSlotRoutines.length > 0) {
+    return [...dog.mealSlotRoutines].sort((a, b) => a.slotNumber - b.slotNumber);
+  }
+  if (mealsPerDay <= 0) {
+    return null;
+  }
+  return null;
+}
+
 // We build a complete multi-day BARF schedule that respects stock expiry, allergies, and both nutrient layers.
 export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedWeeklyPlanResult {
   const { dog, targets, restrictions, stockLots, ctx, startDate, days, planId } = params;
   const safeDays = Math.max(1, Math.min(30, days));
-  const mealsPerDay = Math.max(1, Math.min(4, dog.mealsPerDay || 2));
+  const customRoutines = resolveMealSlotRoutines(dog, dog.mealsPerDay || 2);
+  const mealsPerDay = customRoutines
+    ? customRoutines.length
+    : Math.max(1, Math.min(4, dog.mealsPerDay || 2));
+  const dietStyle = dog.dietStyle ?? 'BARF_CLASSIC';
+  const isPreyMode = dietStyle === 'PREY_80_10_10';
+  const monoproteinSource = dietStyle === 'MONOPROTEIN' ? dog.monoproteinSource ?? null : null;
 
   // Pre-filter household stock through the hard safety gate and keep only unexpired packs.
   const safeLotsFefo = sortLotsFefo(stockLots).filter((lot) => {
@@ -125,7 +161,16 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
       return false;
     }
     const verdict = checkEligibility('STOCK_LOT', lot.id, restrictions, ctx);
-    return verdict.status === 'SUITABLE';
+    if (verdict.status !== 'SUITABLE') {
+      return false;
+    }
+    if (monoproteinSource && lot.refKind === 'INGREDIENT') {
+      const ing = ctx.ingredientsById[lot.refId];
+      if (!ing || !matchesMonoproteinRule(ing, monoproteinSource)) {
+        return false;
+      }
+    }
+    return true;
   });
 
   const virtualStockGrams = new Map<string, number>();
@@ -134,24 +179,210 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
   }
 
   // Gather safe functional toppers so Layer 2 bioactives (antioxidants, probiotics, fiber) rotate every week.
-  const safeFruits = getSafeIngredientsByCategory('FRUIT', restrictions, ctx);
-  const safeVeggies = getSafeIngredientsByCategory('VEGETABLE', restrictions, ctx);
-  const safeDairy = getSafeIngredientsByCategory('DAIRY_FERMENTED', restrictions, ctx);
-  const safeFish = getSafeIngredientsByCategory('OILY_FISH', restrictions, ctx);
-  const safeSupplements = getSafeIngredientsByCategory('SUPPLEMENT', restrictions, ctx);
-  const safeKelp = safeSupplements.find((s) => s.id === 'ing-kelp-powder') ?? null;
+  const safeFruits = isPreyMode
+    ? []
+    : getSafeIngredientsByCategory('FRUIT', restrictions, ctx, monoproteinSource);
+  const safeVeggies = isPreyMode
+    ? []
+    : getSafeIngredientsByCategory('VEGETABLE', restrictions, ctx, monoproteinSource);
+  const safeDairy = isPreyMode
+    ? []
+    : getSafeIngredientsByCategory('DAIRY_FERMENTED', restrictions, ctx, monoproteinSource);
+  const safeFish = getSafeIngredientsByCategory('OILY_FISH', restrictions, ctx, monoproteinSource);
+  const safeSupplements = getSafeIngredientsByCategory(
+    'SUPPLEMENT',
+    restrictions,
+    ctx,
+    monoproteinSource,
+  );
+  const safeKelp =
+    isPreyMode ? null : safeSupplements.find((s) => s.id === 'ing-kelp-powder') ?? null;
 
   const meals: PlannedMeal[] = [];
 
   for (let dayIdx = 0; dayIdx < safeDays; dayIdx += 1) {
     const plannedDate = addDaysIso(startDate, dayIdx);
 
+    // If the owner defined custom meal slot routines (e.g., Morning=Bones, Evening=Muscle), route each food group into matching slots.
+    if (customRoutines) {
+      const countSlotsAllowing = (cat: IngredientCategory): number =>
+        customRoutines.filter((r) => r.allowedCategories.includes(cat)).length;
+
+      const muscleSlots = Math.max(1, countSlotsAllowing('MUSCLE_MEAT'));
+      const boneSlots = Math.max(1, countSlotsAllowing('RAW_MEATY_BONE'));
+      const liverSlots = Math.max(1, countSlotsAllowing('LIVER'));
+      const organSlots = Math.max(1, countSlotsAllowing('SECRETING_ORGAN'));
+      const plantSlots = Math.max(
+        1,
+        customRoutines.filter(
+          (r) =>
+            r.allowedCategories.includes('VEGETABLE') || r.allowedCategories.includes('FRUIT'),
+        ).length,
+      );
+
+      for (const routine of customRoutines) {
+        const items: PlannedMealItem[] = [];
+        let itemCounter = 0;
+        const allowed = new Set<IngredientCategory>(routine.allowedCategories);
+
+        const pushSafe = (
+          picked: { refKind: 'INGREDIENT' | 'STOCK_LOT'; refId: string; label: string; grams: number } | null,
+        ) => {
+          if (!picked || picked.grams <= 0) {
+            return;
+          }
+          const verdict = checkEligibility(picked.refKind, picked.refId, restrictions, ctx);
+          if (!verdict.canAutoPlan) {
+            return;
+          }
+          itemCounter += 1;
+          items.push({
+            id: `${planId}-d${dayIdx}-s${routine.slotNumber}-i${itemCounter}`,
+            refKind: picked.refKind,
+            refId: picked.refId,
+            label: picked.label,
+            grams: picked.grams,
+            eligibilityAtPlanTime: verdict.status,
+          });
+        };
+
+        if (allowed.has('MUSCLE_MEAT') && targets.barfBreakdownGrams.muscleMeat > 0) {
+          const grams = Math.max(10, Math.round(targets.barfBreakdownGrams.muscleMeat / muscleSlots));
+          pushSafe(
+            pickItemWithStockPreference(
+              'MUSCLE_MEAT',
+              grams,
+              dayIdx + routine.slotNumber - 1,
+              virtualStockGrams,
+              safeLotsFefo,
+              restrictions,
+              ctx,
+              monoproteinSource,
+            ),
+          );
+        }
+
+        if (allowed.has('OILY_FISH') && safeFish.length > 0) {
+          pushSafe(
+            pickItemWithStockPreference(
+              'OILY_FISH',
+              Math.max(15, Math.round(targets.barfBreakdownGrams.muscleMeat * 0.2)),
+              dayIdx,
+              virtualStockGrams,
+              safeLotsFefo,
+              restrictions,
+              ctx,
+              monoproteinSource,
+            ),
+          );
+        }
+
+        if (allowed.has('RAW_MEATY_BONE') && targets.barfBreakdownGrams.rawMeatyBone > 0) {
+          const grams = Math.max(5, Math.round(targets.barfBreakdownGrams.rawMeatyBone / boneSlots));
+          const pickedBone = pickItemWithStockPreference(
+            'RAW_MEATY_BONE',
+            grams,
+            dayIdx,
+            virtualStockGrams,
+            safeLotsFefo,
+            restrictions,
+            ctx,
+            monoproteinSource,
+          );
+          if (pickedBone) {
+            pushSafe(pickedBone);
+          } else {
+            const eggshell = safeSupplements.find((s) => s.id === 'ing-eggshell-powder');
+            if (eggshell) {
+              pushSafe({
+                refKind: 'INGREDIENT',
+                refId: eggshell.id,
+                label: eggshell.nameCs,
+                grams: Math.max(1, Math.round(targets.nutrients.ca_g.recommended! / 0.38 / boneSlots)),
+              });
+            }
+          }
+        }
+
+        if (allowed.has('LIVER') && targets.barfBreakdownGrams.liver > 0) {
+          const grams = Math.max(2, Math.round(targets.barfBreakdownGrams.liver / liverSlots));
+          pushSafe(
+            pickItemWithStockPreference(
+              'LIVER',
+              grams,
+              dayIdx,
+              virtualStockGrams,
+              safeLotsFefo,
+              restrictions,
+              ctx,
+              monoproteinSource,
+            ),
+          );
+        }
+
+        if (allowed.has('SECRETING_ORGAN') && targets.barfBreakdownGrams.secretingOrgan > 0) {
+          const grams = Math.max(2, Math.round(targets.barfBreakdownGrams.secretingOrgan / organSlots));
+          pushSafe(
+            pickItemWithStockPreference(
+              'SECRETING_ORGAN',
+              grams,
+              dayIdx,
+              virtualStockGrams,
+              safeLotsFefo,
+              restrictions,
+              ctx,
+              monoproteinSource,
+            ),
+          );
+        }
+
+        if (!isPreyMode && targets.barfBreakdownGrams.plantAndFunctional > 0) {
+          const plantGrams = Math.max(
+            5,
+            Math.round(targets.barfBreakdownGrams.plantAndFunctional / plantSlots),
+          );
+          if (allowed.has('VEGETABLE') && safeVeggies.length > 0) {
+            const veg = safeVeggies[dayIdx % safeVeggies.length];
+            pushSafe({ refKind: 'INGREDIENT', refId: veg.id, label: veg.nameCs, grams: plantGrams });
+          } else if (allowed.has('FRUIT') && safeFruits.length > 0) {
+            const fruit = safeFruits[dayIdx % safeFruits.length];
+            pushSafe({
+              refKind: 'INGREDIENT',
+              refId: fruit.id,
+              label: fruit.nameCs,
+              grams: plantGrams,
+            });
+          }
+        }
+
+        if (!isPreyMode && allowed.has('DAIRY_FERMENTED') && safeDairy.length > 0 && dayIdx % 2 === 0) {
+          const dairy = safeDairy[dayIdx % safeDairy.length];
+          pushSafe({ refKind: 'INGREDIENT', refId: dairy.id, label: dairy.nameCs, grams: 25 });
+        }
+
+        meals.push({
+          id: `${planId}-d${dayIdx}-s${routine.slotNumber}`,
+          mealPlanId: planId,
+          dogId: dog.id,
+          plannedDate,
+          mealSlot: routine.slotNumber,
+          slotName: routine.name,
+          items,
+          needsReview: false,
+          reviewReason: null,
+        });
+      }
+      continue;
+    }
+
     // Split daily BARF grams cleanly across each feeding slot.
     const slotMuscle = Math.max(10, Math.round(targets.barfBreakdownGrams.muscleMeat / mealsPerDay));
     const slotBone = Math.max(5, Math.round(targets.barfBreakdownGrams.rawMeatyBone / mealsPerDay));
     const slotLiver = Math.max(2, Math.round(targets.barfBreakdownGrams.liver / mealsPerDay));
     const slotOrgan = Math.max(2, Math.round(targets.barfBreakdownGrams.secretingOrgan / mealsPerDay));
-    const slotPlant = Math.max(5, Math.round(targets.barfBreakdownGrams.plantAndFunctional / mealsPerDay));
+    const slotPlant = isPreyMode
+      ? 0
+      : Math.max(5, Math.round(targets.barfBreakdownGrams.plantAndFunctional / mealsPerDay));
 
     for (let slot = 1; slot <= mealsPerDay; slot += 1) {
       const items: PlannedMealItem[] = [];
@@ -180,7 +411,8 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
       };
 
       // Rotate oily fish onto evening slot every second day to cover Omega-3 and Vitamin D cleanly.
-      const isFishMeal = safeFish.length > 0 && dayIdx % 2 === 1 && slot === mealsPerDay;
+      const isFishMeal =
+        safeFish.length > 0 && !monoproteinSource && dayIdx % 2 === 1 && slot === mealsPerDay;
       if (isFishMeal) {
         const fishGrams = Math.max(15, Math.round(slotMuscle * 0.35));
         const meatGrams = Math.max(10, slotMuscle - fishGrams);
@@ -193,6 +425,7 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
             safeLotsFefo,
             restrictions,
             ctx,
+            monoproteinSource,
           ),
         );
         pushSafe(
@@ -204,6 +437,7 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
             safeLotsFefo,
             restrictions,
             ctx,
+            monoproteinSource,
           ),
         );
       } else {
@@ -216,6 +450,7 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
             safeLotsFefo,
             restrictions,
             ctx,
+            monoproteinSource,
           ),
         );
       }
@@ -229,6 +464,7 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
         safeLotsFefo,
         restrictions,
         ctx,
+        monoproteinSource,
       );
       if (pickedBone) {
         pushSafe(pickedBone);
@@ -255,6 +491,7 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
             safeLotsFefo,
             restrictions,
             ctx,
+            monoproteinSource,
           ),
         );
       }
@@ -268,46 +505,49 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
             safeLotsFefo,
             restrictions,
             ctx,
+            monoproteinSource,
           ),
         );
       }
 
-      // Layer 2 functional rotation: veggies, berries (antioxidants), kefir/yogurt (probiotics), and iodine kelp micro-dose.
-      if (slot === 1 && safeVeggies.length > 0) {
-        const veg = safeVeggies[dayIdx % safeVeggies.length];
-        pushSafe({
-          refKind: 'INGREDIENT',
-          refId: veg.id,
-          label: veg.nameCs,
-          grams: slotPlant,
-        });
-      } else if (safeFruits.length > 0) {
-        const fruit = safeFruits[dayIdx % safeFruits.length];
-        pushSafe({
-          refKind: 'INGREDIENT',
-          refId: fruit.id,
-          label: fruit.nameCs,
-          grams: Math.max(5, Math.round(slotPlant * 0.6)),
-        });
-      }
+      // Layer 2 functional rotation: omitted in strict PREY 80/10/10 mode (0% plant).
+      if (!isPreyMode && slotPlant > 0) {
+        if (slot === 1 && safeVeggies.length > 0) {
+          const veg = safeVeggies[dayIdx % safeVeggies.length];
+          pushSafe({
+            refKind: 'INGREDIENT',
+            refId: veg.id,
+            label: veg.nameCs,
+            grams: slotPlant,
+          });
+        } else if (safeFruits.length > 0) {
+          const fruit = safeFruits[dayIdx % safeFruits.length];
+          pushSafe({
+            refKind: 'INGREDIENT',
+            refId: fruit.id,
+            label: fruit.nameCs,
+            grams: Math.max(5, Math.round(slotPlant * 0.6)),
+          });
+        }
 
-      if (slot === 1 && safeDairy.length > 0 && dayIdx % 2 === 0) {
-        const dairy = safeDairy[dayIdx % safeDairy.length];
-        pushSafe({
-          refKind: 'INGREDIENT',
-          refId: dairy.id,
-          label: dairy.nameCs,
-          grams: Math.max(10, Math.round(slotPlant * 0.7)),
-        });
-      }
+        if (slot === 1 && safeDairy.length > 0 && dayIdx % 2 === 0) {
+          const dairy = safeDairy[dayIdx % safeDairy.length];
+          pushSafe({
+            refKind: 'INGREDIENT',
+            refId: dairy.id,
+            label: dairy.nameCs,
+            grams: Math.max(10, Math.round(slotPlant * 0.7)),
+          });
+        }
 
-      if (slot === 1 && safeKelp && dayIdx % 2 === 0) {
-        pushSafe({
-          refKind: 'INGREDIENT',
-          refId: safeKelp.id,
-          label: safeKelp.nameCs,
-          grams: 1,
-        });
+        if (slot === 1 && safeKelp && dayIdx % 2 === 0) {
+          pushSafe({
+            refKind: 'INGREDIENT',
+            refId: safeKelp.id,
+            label: safeKelp.nameCs,
+            grams: 1,
+          });
+        }
       }
 
       meals.push({

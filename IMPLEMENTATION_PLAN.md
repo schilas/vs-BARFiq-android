@@ -69,11 +69,11 @@ Gap analysis completed on `2026-12-07` against `barfiq_product_requirements_prom
 - [x] Verify via TDD tests (`tests/db/offlineSyncAndRepos.test.ts`, `tests/db/postgresSchema.test.ts`) and commit
 
 ### Delta Feature 4: Diet Styles & Routines (PREY 80/10/10, Monoprotein, Custom Meal Slots)
-- [ ] Add `dietStyle` (`BARF_CLASSIC` | `PREY_80_10_10` | `MONOPROTEIN`), `monoproteinSource`, and `mealSlotRoutines` to `Dog`, `DogProfileVersion`, Zod schemas, Dexie, and SQL migration
-- [ ] Update `dogNeeds.ts` for exact PREY 80/10/10 proportions and Monoprotein rules
-- [ ] Update `mealPlanner.ts` to filter strictly to `monoproteinSource` and distribute daily gram targets into custom user-defined meal slots (e.g., Morning=Bones, Evening=Muscle)
-- [ ] Add Diet Style, Monoprotein, and Meal Slot Routine UI controls in `DogsAndHealthView.tsx` and slot labels in `PlannerView.tsx`
-- [ ] Verify via TDD tests (`tests/domain/dogNeeds.test.ts`, `tests/domain/recipeAndPlanner.test.ts`) and commit
+- [x] Add `dietStyle` (`BARF_CLASSIC` | `PREY_80_10_10` | `MONOPROTEIN`), `monoproteinSource`, and `mealSlotRoutines` to `Dog`, `DogProfileVersion`, Zod schemas, Dexie, and SQL migration
+- [x] Update `dogNeeds.ts` for exact PREY 80/10/10 proportions and Monoprotein rules
+- [x] Update `mealPlanner.ts` to filter strictly to `monoproteinSource` and distribute daily gram targets into custom user-defined meal slots (e.g., Morning=Bones, Evening=Muscle)
+- [x] Add Diet Style, Monoprotein, and Meal Slot Routine UI controls in `DogsAndHealthView.tsx` and slot labels in `PlannerView.tsx`
+- [x] Verify via TDD tests (`tests/domain/dogNeeds.test.ts`, `tests/domain/recipeAndPlanner.test.ts`) and commit
 
 ### Delta Feature 3: Intelligent Rotation (Deterministic 1-5 Day Penalty Weights)
 - [ ] Build pure deterministic `src/domain/rotationEngine.ts` scoring 1-5 day recency penalties for ingredients and protein groups from immutable snapshots and prior planned days

@@ -93,6 +93,9 @@ export interface CreateDogInput {
   bcs: number;
   mcs: MuscleConditionScore;
   mealsPerDay: number;
+  dietStyle?: Dog['dietStyle'];
+  monoproteinSource?: Dog['monoproteinSource'];
+  mealSlotRoutines?: Dog['mealSlotRoutines'];
 }
 
 export interface SubmitCommunityProductInput {
@@ -429,6 +432,9 @@ export class BarfiqRepository {
       bcs: input.bcs,
       mcs: input.mcs,
       mealsPerDay: Math.max(1, input.mealsPerDay || 2),
+      dietStyle: input.dietStyle ?? 'BARF_CLASSIC',
+      monoproteinSource: input.monoproteinSource ?? null,
+      mealSlotRoutines: input.mealSlotRoutines ?? [],
       isActive: true,
       createdAt: ts,
       updatedAt: ts,
@@ -451,6 +457,9 @@ export class BarfiqRepository {
       isNeutered: dog.isNeutered,
       calculatedMerKcal: needs.merKcal,
       calculatedDailyGrams: needs.dailyFoodGrams,
+      dietStyle: dog.dietStyle,
+      monoproteinSource: dog.monoproteinSource,
+      mealSlotRoutines: dog.mealSlotRoutines,
       recordedAt: ts,
       syncStatus: 'PENDING_UPLOAD',
     };
@@ -518,6 +527,9 @@ export class BarfiqRepository {
       isNeutered: updated.isNeutered,
       calculatedMerKcal: needs.merKcal,
       calculatedDailyGrams: needs.dailyFoodGrams,
+      dietStyle: updated.dietStyle,
+      monoproteinSource: updated.monoproteinSource,
+      mealSlotRoutines: updated.mealSlotRoutines,
       recordedAt: ts,
       syncStatus: 'PENDING_UPLOAD',
     };

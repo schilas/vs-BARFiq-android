@@ -338,4 +338,85 @@ describe('mealPlanner strict safety and determinism (DoD #3)', () => {
       expect(verdict.status).toBe('SUITABLE');
     }
   });
+
+  it('enforces PREY 80/10/10, Monoprotein filtering, and custom meal slot routines (Morning=Bones, Evening=Muscle)', () => {
+    const ctx = makeContext();
+
+    // 1. Custom meal slot routines + PREY 80/10/10: Morning gets ONLY bones, Evening gets ONLY muscle + organs, zero plants!
+    const preyDog: Dog = {
+      ...sampleDog,
+      dietStyle: 'PREY_80_10_10',
+      mealsPerDay: 2,
+      mealSlotRoutines: [
+        { slotNumber: 1, name: 'Morning Bones', allowedCategories: ['RAW_MEATY_BONE'] },
+        {
+          slotNumber: 2,
+          name: 'Evening Muscle & Organs',
+          allowedCategories: ['MUSCLE_MEAT', 'LIVER', 'SECRETING_ORGAN'],
+        },
+      ],
+    };
+    const preyTargets = calculateDogNutritionalNeeds(preyDog, '2026-12-07');
+    const preyPlan = generateWeeklyPlan({
+      dog: preyDog,
+      targets: preyTargets,
+      restrictions: [],
+      stockLots: [],
+      ctx,
+      startDate: '2026-12-07',
+      days: 3,
+      planId: 'plan-prey',
+    });
+
+    expect(preyPlan.meals).toHaveLength(6);
+    const morningMeals = preyPlan.meals.filter((m) => m.mealSlot === 1);
+    const eveningMeals = preyPlan.meals.filter((m) => m.mealSlot === 2);
+
+    for (const m of morningMeals) {
+      expect(m.slotName).toBe('Morning Bones');
+      expect(m.items.length).toBeGreaterThan(0);
+      for (const item of m.items) {
+        const ing = ctx.ingredientsById[item.refId];
+        expect(ing.category).toBe('RAW_MEATY_BONE');
+      }
+    }
+    for (const m of eveningMeals) {
+      expect(m.slotName).toBe('Evening Muscle & Organs');
+      expect(m.items.length).toBeGreaterThan(0);
+      for (const item of m.items) {
+        const ing = ctx.ingredientsById[item.refId];
+        expect(['MUSCLE_MEAT', 'LIVER', 'SECRETING_ORGAN']).toContain(ing.category);
+        expect(['VEGETABLE', 'FRUIT', 'DAIRY_FERMENTED']).not.toContain(ing.category);
+      }
+    }
+
+    // 2. Monoprotein mode (LAMB): every animal-derived item MUST belong exclusively to LAMB!
+    const monoDog: Dog = {
+      ...sampleDog,
+      dietStyle: 'MONOPROTEIN',
+      monoproteinSource: 'LAMB',
+      mealsPerDay: 2,
+    };
+    const monoTargets = calculateDogNutritionalNeeds(monoDog, '2026-12-07');
+    const monoPlan = generateWeeklyPlan({
+      dog: monoDog,
+      targets: monoTargets,
+      restrictions: [],
+      stockLots: [],
+      ctx,
+      startDate: '2026-12-07',
+      days: 3,
+      planId: 'plan-mono',
+    });
+
+    expect(monoPlan.meals.length).toBe(6);
+    for (const meal of monoPlan.meals) {
+      for (const item of meal.items) {
+        const ing = ctx.ingredientsById[item.refId];
+        if (ing && ing.allergenGroups.length > 0) {
+          expect(ing.allergenGroups).toContain('LAMB');
+        }
+      }
+    }
+  });
 });

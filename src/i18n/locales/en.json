@@ -198,7 +198,15 @@
     "eventVACCINATION": "Vaccination",
     "eventVET_VISIT": "Vet visit",
     "stoolScoreLabel": "Stool score (1-7, ideal 2-3)",
-    "profileHistoryTitle": "Profile version history"
+    "profileHistoryTitle": "Profile version history",
+    "dietStyleLabel": "Diet style",
+    "dietBARF_CLASSIC": "Classic BARF (70/12/10/8)",
+    "dietPREY_80_10_10": "PREY model (80/10/10, zero plants)",
+    "dietMONOPROTEIN": "Monoprotein (single animal source)",
+    "monoproteinSourceLabel": "Selected single protein",
+    "mealRoutineLabel": "Daily meal slot routine",
+    "routineStandard": "Standard (balanced slots)",
+    "routineMorningBonesEveningMuscle": "Morning bones / Evening muscle & organs"
   },
   "catalog": {
     "title": "Catalog, Community & Household",

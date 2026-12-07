@@ -289,7 +289,8 @@ export function PlannerView() {
                 >
                   <div className="mb-1.5 flex items-center justify-between text-xs font-semibold">
                     <span>
-                      {meal.plannedDate} | {t('planner.slotLabel')} {meal.mealSlot}
+                      {meal.plannedDate} |{' '}
+                      {meal.slotName ? meal.slotName : `${t('planner.slotLabel')} ${meal.mealSlot}`}
                     </span>
                     {meal.needsReview && (
                       <span style={{ color: 'var(--safety-forbidden-bg)' }}>

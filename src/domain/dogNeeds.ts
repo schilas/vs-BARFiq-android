@@ -121,23 +121,47 @@ export function calculateDogNutritionalNeeds(
   // Typical raw BARF meal density averages ~160 kcal per 100g, so dividing daily energy gives realistic raw grams.
   const dailyFoodGrams = Math.round((merKcal / 160) * 100);
 
-  // We split total daily raw weight into classic BARF proportions: 70% muscle, 12% RMB, 5% liver, 5% other organ, 8% plant.
+  // We split total daily raw weight according to the dog's chosen feeding style (PREY 80/10/10, Monoprotein, or classic BARF).
   const isGrowing = dog.lifeStage === 'PUPPY_GROWING';
-  const rmbRatio = isGrowing ? 0.14 : 0.12;
-  const muscleRatio = isGrowing ? 0.68 : 0.7;
-  const barfBreakdownGrams = {
-    muscleMeat: Math.round(dailyFoodGrams * muscleRatio),
-    rawMeatyBone: Math.round(dailyFoodGrams * rmbRatio),
-    liver: Math.round(dailyFoodGrams * 0.05),
-    secretingOrgan: Math.round(dailyFoodGrams * 0.05),
-    plantAndFunctional: Math.max(
-      0,
-      dailyFoodGrams -
-        Math.round(dailyFoodGrams * muscleRatio) -
-        Math.round(dailyFoodGrams * rmbRatio) -
-        Math.round(dailyFoodGrams * 0.05) * 2,
-    ),
-  };
+  const dietStyle = dog.dietStyle ?? 'BARF_CLASSIC';
+  let barfBreakdownGrams: DogNutritionalTargets['barfBreakdownGrams'];
+
+  if (dietStyle === 'PREY_80_10_10') {
+    const muscleMeat = Math.round(dailyFoodGrams * 0.8);
+    const rawMeatyBone = Math.round(dailyFoodGrams * 0.1);
+    const liver = Math.round(dailyFoodGrams * 0.05);
+    const secretingOrgan = Math.max(1, dailyFoodGrams - muscleMeat - rawMeatyBone - liver);
+    barfBreakdownGrams = {
+      muscleMeat,
+      rawMeatyBone,
+      liver,
+      secretingOrgan,
+      plantAndFunctional: 0,
+    };
+    factorsApplied.push('diet_style_prey_80_10_10');
+  } else {
+    const rmbRatio = isGrowing ? 0.14 : 0.12;
+    const muscleRatio = isGrowing ? 0.68 : 0.7;
+    const muscleMeat = Math.round(dailyFoodGrams * muscleRatio);
+    const rawMeatyBone = Math.round(dailyFoodGrams * rmbRatio);
+    const liver = Math.round(dailyFoodGrams * 0.05);
+    const secretingOrgan = Math.round(dailyFoodGrams * 0.05);
+    barfBreakdownGrams = {
+      muscleMeat,
+      rawMeatyBone,
+      liver,
+      secretingOrgan,
+      plantAndFunctional: Math.max(
+        0,
+        dailyFoodGrams - muscleMeat - rawMeatyBone - liver - secretingOrgan,
+      ),
+    };
+    if (dietStyle === 'MONOPROTEIN') {
+      factorsApplied.push(
+        `diet_style_monoprotein_${(dog.monoproteinSource ?? 'unspecified').toLowerCase()}`,
+      );
+    }
+  }
 
   // Large and giant puppies need a tighter calcium-to-phosphorus corridor to protect developing joints and bones.
   const isLargeOrGiantPuppy =

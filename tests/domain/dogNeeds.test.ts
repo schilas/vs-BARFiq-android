@@ -114,4 +114,25 @@ describe('dogNeeds deterministic calculator', () => {
     expect(ideal.nutrients.omega_3_mg.min!).toBeGreaterThan(0);
     expect(ideal.nutrients.omega_6_g.min!).toBeGreaterThan(0);
   });
+
+  it('computes exact PREY 80/10/10 proportions (0% plant) and marks Monoprotein diet style', () => {
+    const prey = calculateDogNutritionalNeeds(
+      makeDog({ dietStyle: 'PREY_80_10_10' }),
+      '2026-12-07',
+    );
+    expect(prey.barfBreakdownGrams.plantAndFunctional).toBe(0);
+    expect(prey.barfBreakdownGrams.muscleMeat / prey.dailyFoodGrams).toBeCloseTo(0.8, 2);
+    expect(prey.barfBreakdownGrams.rawMeatyBone / prey.dailyFoodGrams).toBeCloseTo(0.1, 2);
+    expect(
+      (prey.barfBreakdownGrams.liver + prey.barfBreakdownGrams.secretingOrgan) /
+        prey.dailyFoodGrams,
+    ).toBeCloseTo(0.1, 2);
+    expect(prey.factorsApplied).toContain('diet_style_prey_80_10_10');
+
+    const mono = calculateDogNutritionalNeeds(
+      makeDog({ dietStyle: 'MONOPROTEIN', monoproteinSource: 'LAMB' }),
+      '2026-12-07',
+    );
+    expect(mono.factorsApplied).toContain('diet_style_monoprotein_lamb');
+  });
 });

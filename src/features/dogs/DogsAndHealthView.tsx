@@ -19,12 +19,36 @@ import { uploadCompressedMediaToStorage } from '../../lib/supabaseClient';
 import type {
   ActivityLevel,
   AllergenGroupKey,
+  DietStyle,
   DogSex,
   HealthEventType,
   LifeStage,
+  MealSlotRoutine,
   MuscleConditionScore,
   RestrictionType,
 } from '../../types/domain';
+
+const MORNING_BONES_EVENING_MUSCLE_ROUTINE: MealSlotRoutine[] = [
+  { slotNumber: 1, name: 'Ráno: Kosti', allowedCategories: ['RAW_MEATY_BONE'] },
+  {
+    slotNumber: 2,
+    name: 'Večer: Maso a orgány',
+    allowedCategories: ['MUSCLE_MEAT', 'LIVER', 'SECRETING_ORGAN', 'VEGETABLE', 'FRUIT'],
+  },
+];
+
+const MONOPROTEIN_CANDIDATES: AllergenGroupKey[] = [
+  'BEEF',
+  'LAMB',
+  'RABBIT',
+  'VENISON',
+  'DUCK',
+  'TURKEY',
+  'CHICKEN',
+  'OSTRICH',
+  'PORK',
+  'FISH',
+];
 
 export function DogsAndHealthView() {
   const { t } = useTranslation();
@@ -43,6 +67,9 @@ export function DogsAndHealthView() {
   const [activityLevel, setActivityLevel] = useState<ActivityLevel>('NORMAL');
   const [bcs, setBcs] = useState('5');
   const [mcs, setMcs] = useState<MuscleConditionScore>('NORMAL');
+  const [dietStyle, setDietStyle] = useState<DietStyle>('BARF_CLASSIC');
+  const [monoproteinSource, setMonoproteinSource] = useState<AllergenGroupKey>('LAMB');
+  const [routinePreset, setRoutinePreset] = useState<'STANDARD' | 'MORNING_BONES'>('STANDARD');
   const [dogPhotoDataUrl, setDogPhotoDataUrl] = useState<string | null>(null);
   const [dogPhotoStoragePath, setDogPhotoStoragePath] = useState<string | null>(null);
 
@@ -141,6 +168,10 @@ export function DogsAndHealthView() {
       bcs: Math.min(9, Math.max(1, Number(bcs) || 5)),
       mcs,
       mealsPerDay: 2,
+      dietStyle,
+      monoproteinSource: dietStyle === 'MONOPROTEIN' ? monoproteinSource : null,
+      mealSlotRoutines:
+        routinePreset === 'MORNING_BONES' ? MORNING_BONES_EVENING_MUSCLE_ROUTINE : [],
     });
     setActiveDogId(created.id);
     setName('');
@@ -150,6 +181,19 @@ export function DogsAndHealthView() {
   const handleQuickActivityChange = async (nextAct: ActivityLevel) => {
     if (!activeDog) return;
     await repo.updateDog(currentUser.id, activeDog.id, { activityLevel: nextAct });
+  };
+
+  const handleQuickDietStyleChange = async (
+    nextStyle: DietStyle,
+    nextMono: AllergenGroupKey | null,
+    nextRoutines: MealSlotRoutine[],
+  ) => {
+    if (!activeDog) return;
+    await repo.updateDog(currentUser.id, activeDog.id, {
+      dietStyle: nextStyle,
+      monoproteinSource: nextStyle === 'MONOPROTEIN' ? nextMono ?? 'LAMB' : null,
+      mealSlotRoutines: nextRoutines,
+    });
   };
 
   const handleAddRestriction = async (e: React.FormEvent) => {
@@ -405,6 +449,58 @@ export function DogsAndHealthView() {
               </div>
             </div>
 
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="dog-diet-style" className="text-xs font-medium">
+                  {t('dogs.dietStyleLabel')}
+                </label>
+                <select
+                  id="dog-diet-style"
+                  value={dietStyle}
+                  onChange={(e) => setDietStyle(e.target.value as DietStyle)}
+                  className="aura-input"
+                >
+                  <option value="BARF_CLASSIC">{t('dogs.dietBARF_CLASSIC')}</option>
+                  <option value="PREY_80_10_10">{t('dogs.dietPREY_80_10_10')}</option>
+                  <option value="MONOPROTEIN">{t('dogs.dietMONOPROTEIN')}</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="dog-routine" className="text-xs font-medium">
+                  {t('dogs.mealRoutineLabel')}
+                </label>
+                <select
+                  id="dog-routine"
+                  value={routinePreset}
+                  onChange={(e) => setRoutinePreset(e.target.value as 'STANDARD' | 'MORNING_BONES')}
+                  className="aura-input"
+                >
+                  <option value="STANDARD">{t('dogs.routineStandard')}</option>
+                  <option value="MORNING_BONES">{t('dogs.routineMorningBonesEveningMuscle')}</option>
+                </select>
+              </div>
+            </div>
+
+            {dietStyle === 'MONOPROTEIN' && (
+              <div>
+                <label htmlFor="dog-monoprotein" className="text-xs font-medium">
+                  {t('dogs.monoproteinSourceLabel')}
+                </label>
+                <select
+                  id="dog-monoprotein"
+                  value={monoproteinSource}
+                  onChange={(e) => setMonoproteinSource(e.target.value as AllergenGroupKey)}
+                  className="aura-input"
+                >
+                  {MONOPROTEIN_CANDIDATES.map((key) => (
+                    <option key={key} value={key}>
+                      {locale === 'cs' ? ALLERGEN_GROUP_LABELS[key].cs : ALLERGEN_GROUP_LABELS[key].en}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <label className="inline-flex cursor-pointer items-center gap-2 text-sm">
               <input
                 type="checkbox"
@@ -486,6 +582,64 @@ export function DogsAndHealthView() {
                   </div>
                 </div>
               </div>
+
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <select
+                  aria-label={t('dogs.dietStyleLabel')}
+                  value={activeDog.dietStyle ?? 'BARF_CLASSIC'}
+                  onChange={(e) =>
+                    void handleQuickDietStyleChange(
+                      e.target.value as DietStyle,
+                      activeDog.monoproteinSource ?? 'LAMB',
+                      activeDog.mealSlotRoutines ?? [],
+                    )
+                  }
+                  className="aura-input text-xs"
+                >
+                  <option value="BARF_CLASSIC">{t('dogs.dietBARF_CLASSIC')}</option>
+                  <option value="PREY_80_10_10">{t('dogs.dietPREY_80_10_10')}</option>
+                  <option value="MONOPROTEIN">{t('dogs.dietMONOPROTEIN')}</option>
+                </select>
+
+                <select
+                  aria-label={t('dogs.mealRoutineLabel')}
+                  value={(activeDog.mealSlotRoutines?.length ?? 0) > 0 ? 'MORNING_BONES' : 'STANDARD'}
+                  onChange={(e) =>
+                    void handleQuickDietStyleChange(
+                      activeDog.dietStyle ?? 'BARF_CLASSIC',
+                      activeDog.monoproteinSource ?? null,
+                      e.target.value === 'MORNING_BONES' ? MORNING_BONES_EVENING_MUSCLE_ROUTINE : [],
+                    )
+                  }
+                  className="aura-input text-xs"
+                >
+                  <option value="STANDARD">{t('dogs.routineStandard')}</option>
+                  <option value="MORNING_BONES">{t('dogs.routineMorningBonesEveningMuscle')}</option>
+                </select>
+              </div>
+
+              {activeDog.dietStyle === 'MONOPROTEIN' && (
+                <div className="mt-2">
+                  <select
+                    aria-label={t('dogs.monoproteinSourceLabel')}
+                    value={activeDog.monoproteinSource ?? 'LAMB'}
+                    onChange={(e) =>
+                      void handleQuickDietStyleChange(
+                        'MONOPROTEIN',
+                        e.target.value as AllergenGroupKey,
+                        activeDog.mealSlotRoutines ?? [],
+                      )
+                    }
+                    className="aura-input text-xs"
+                  >
+                    {MONOPROTEIN_CANDIDATES.map((key) => (
+                      <option key={key} value={key}>
+                        {locale === 'cs' ? ALLERGEN_GROUP_LABELS[key].cs : ALLERGEN_GROUP_LABELS[key].en}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {profileVersions.length > 0 && (
                 <div className="mt-3 text-xs" style={{ color: 'var(--text-muted)' }}>

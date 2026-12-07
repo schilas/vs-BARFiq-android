@@ -78,6 +78,14 @@ export type LifeStage =
   | 'PREGNANT_LACTATING';
 export type ActivityLevel = 'LOW' | 'NORMAL' | 'HIGH' | 'WORKING_SPORT';
 export type MuscleConditionScore = 'NORMAL' | 'MILD_LOSS' | 'MODERATE_LOSS' | 'SEVERE_LOSS';
+export type DietStyle = 'BARF_CLASSIC' | 'PREY_80_10_10' | 'MONOPROTEIN';
+
+// We let owners customize which raw food groups go into each daily feeding time (for example, morning bones and evening muscle).
+export interface MealSlotRoutine {
+  slotNumber: number;
+  name: string;
+  allowedCategories: IngredientCategory[];
+}
 
 export interface DogBreed {
   id: string;
@@ -109,6 +117,9 @@ export interface Dog {
   bcs: number; // 1 to 9, ideal 5
   mcs: MuscleConditionScore;
   mealsPerDay: number;
+  dietStyle?: DietStyle;
+  monoproteinSource?: AllergenGroupKey | null;
+  mealSlotRoutines?: MealSlotRoutine[];
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -131,6 +142,9 @@ export interface DogProfileVersion {
   isNeutered: boolean;
   calculatedMerKcal: number;
   calculatedDailyGrams: number;
+  dietStyle?: DietStyle;
+  monoproteinSource?: AllergenGroupKey | null;
+  mealSlotRoutines?: MealSlotRoutine[];
   recordedAt: string;
   syncStatus: SyncStatus;
 }
@@ -481,6 +495,7 @@ export interface PlannedMeal {
   dogId: string;
   plannedDate: string; // YYYY-MM-DD
   mealSlot: number; // 1 = morning, 2 = evening, etc.
+  slotName?: string;
   items: PlannedMealItem[];
   needsReview: boolean;
   reviewReason: string | null;
