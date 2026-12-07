@@ -249,7 +249,7 @@ export function PlannerView() {
           <div>
             <h1 className="m-0 text-2xl font-bold">{t('planner.title')}</h1>
             <p className="m-0 mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
-              {activeDog.name} - deterministický plán respektující zásoby a zakázané alergeny.
+              {t('planner.subtitle', { name: activeDog.name })}
             </p>
             {rotationSummary.penalizedProteins.length > 0 && (
               <p className="m-0 mt-1 text-xs font-medium" style={{ color: 'var(--aura-phthalo)' }}>
@@ -406,7 +406,7 @@ export function PlannerView() {
                     </span>
                     {meal.needsReview && (
                       <span style={{ color: 'var(--safety-forbidden-bg)' }}>
-                        Vyžaduje revizi: {meal.reviewReason}
+                        {t('planner.needsReviewItemPrefix')}: {meal.reviewReason}
                       </span>
                     )}
                   </div>
@@ -433,7 +433,7 @@ export function PlannerView() {
             <form onSubmit={handleManualAdd} className="space-y-3">
               <SearchableSelect
                 id="manual-plan-ing"
-                label="Surovina / Komerční produkt"
+                label={t('planner.manualSourceLabel')}
                 options={manualSourceOptions}
                 value={manualSourceKey}
                 onChange={setManualSourceKey}
@@ -441,7 +441,7 @@ export function PlannerView() {
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label htmlFor="manual-plan-grams" className="text-xs font-medium">
-                    Množství (g)
+                    {t('planner.manualGramsLabel')}
                   </label>
                   <input
                     id="manual-plan-grams"
@@ -537,7 +537,7 @@ export function PlannerView() {
 
             {shoppingItems.length === 0 ? (
               <p className="m-0 text-xs" style={{ color: 'var(--text-muted)' }}>
-                Vygenerujte týdenní plán a klikněte na {t('planner.generateShoppingCta')}.
+                {t('planner.shoppingEmptyHint', { cta: t('planner.generateShoppingCta') })}
               </p>
             ) : (
               <div className="space-y-2.5">
@@ -575,7 +575,7 @@ export function PlannerView() {
                     )}
                     <div className="mt-1.5 flex items-center justify-between gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
                       <span>
-                        {t('planner.inStockLabel')}: {item.inStockGrams} g / Potřeba: {item.requiredGrams} g
+                        {t('planner.inStockLabel')}: {item.inStockGrams} g / {t('planner.requiredLabel')}: {item.requiredGrams} g
                       </span>
                       <input
                         type="number"

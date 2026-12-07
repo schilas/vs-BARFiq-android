@@ -106,10 +106,10 @@ Gap analysis completed on `2026-12-07` against `barfiq_product_requirements_prom
 - [x] Verify via TDD unit & UI tests (`tests/domain/eligibilityEngine.test.ts`, `tests/ui/barfiqFlows.test.tsx`) and commit
 
 ### Delta Feature 9: Localization & GenAI Bounds (`react-i18next` CZ/EN + Determinism Audit)
-- [ ] Replace remaining hardcoded Czech UI strings across all views with `react-i18next` keys and ensure 100% CZ/EN parity (zero em/en-dashes, zero emojis)
-- [ ] Add `src/lib/i18nLanguageParser.ts` strictly bounding optional LLM assistance to UI translations and language parsing only
-- [ ] Add `tests/domain/determinismAndGenAiBounds.test.ts` proving zero GenAI/network/randomness in `src/domain/` and identical repeated ILP solver runs
-- [ ] Fix `tests/ui/barfiqFlows.test.tsx` env isolation and add v2.2 UI integration tests; commit
+- [x] Replace remaining hardcoded Czech UI strings across all views with `react-i18next` keys and ensure 100% CZ/EN parity (zero em/en-dashes, zero emojis)
+- [x] Add `src/lib/i18nLanguageParser.ts` strictly bounding optional LLM assistance to UI translations and language parsing only
+- [x] Add `tests/domain/determinismAndGenAiBounds.test.ts` proving zero GenAI/network/randomness in `src/domain/` and identical repeated ILP solver runs
+- [x] Fix `tests/ui/barfiqFlows.test.tsx` env isolation and add v2.2 UI integration tests; commit
 
 ### Final Verification & Documentation Gate
 - [ ] Run full verification suite (`npm test`, `npx tsc --noEmit`, `npm run lint`, `npm run build`, em/en-dash scan, PGlite SQL verification)

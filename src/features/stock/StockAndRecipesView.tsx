@@ -180,7 +180,7 @@ export function StockAndRecipesView() {
     setBatchYieldGrams(String(rawSum));
     setRecipeName('');
     setRecipeDesc('');
-    setBatchFeedback(`Recept "${created.recipe.name}" uložen (verze 1).`);
+    setBatchFeedback(t('stock.recipeSavedFeedback', { name: created.recipe.name }));
   };
 
   // We publish a brand-new recipe version (v+1) instead of overwriting the original so historical logs keep exact records.
@@ -197,7 +197,7 @@ export function StockAndRecipesView() {
     );
     setBatchRecipeId(editingRecipeId);
     setBatchYieldGrams(String(rawSum));
-    setBatchFeedback(`Nová neměnná verze receptu uložena (v${nextVer.versionNumber}).`);
+    setBatchFeedback(t('stock.recipeNewVersionFeedback', { version: nextVer.versionNumber }));
   };
 
   const handleProduceBatch = async (e: React.FormEvent) => {
@@ -218,7 +218,10 @@ export function StockAndRecipesView() {
       expiresAt: `${stockExpires}T23:59:59Z`,
     });
     setBatchFeedback(
-      `Šarže uložena do skladu (${produced.lot.initialPortions} porcí po ${produced.gramsPerPortion} g).`,
+      t('stock.batchSavedFeedback', {
+        portions: produced.lot.initialPortions,
+        grams: produced.gramsPerPortion,
+      }),
     );
   };
 
@@ -261,7 +264,7 @@ export function StockAndRecipesView() {
         <section className="aura-card p-5 lg:col-span-2">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <h1 className="m-0 text-2xl font-bold">{t('stock.title')}</h1>
-            <div className="flex gap-1.5" role="group" aria-label="Filtr umístění skladu">
+            <div className="flex gap-1.5" role="group" aria-label={t('stock.locationFilterAria')}>
               {(['ALL', 'FREEZER', 'FRIDGE', 'PANTRY'] as const).map((loc) => (
                 <button
                   key={loc}
@@ -295,7 +298,7 @@ export function StockAndRecipesView() {
                       {lot.remainingGrams} g
                     </div>
                     <div className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                      {lot.remainingPortions} / {lot.initialPortions} porcí
+                      {lot.remainingPortions} / {lot.initialPortions} {t('stock.portionsUnit')}
                     </div>
                     {(() => {
                       const avail = computeAvailableStockGrams(lot, activeReservations);
@@ -318,7 +321,7 @@ export function StockAndRecipesView() {
           <form onSubmit={handleAddStock} className="space-y-3">
             <SearchableSelect
               id="stock-ing"
-              label="Surovina / Komerční produkt"
+              label={t('stock.sourceLabel')}
               options={stockSourceOptions}
               value={stockSourceKey}
               onChange={setStockSourceKey}
@@ -327,7 +330,7 @@ export function StockAndRecipesView() {
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label htmlFor="stock-loc" className="text-xs font-medium">
-                  Sklad
+                  {t('stock.storageLabel')}
                 </label>
                 <select
                   id="stock-loc"
@@ -424,12 +427,12 @@ export function StockAndRecipesView() {
                 value={recipeName}
                 onChange={(e) => setRecipeName(e.target.value)}
                 className="aura-input"
-                placeholder="Např. Hovězí směs na týden"
+                placeholder={t('stock.recipeNamePlaceholder')}
               />
             </div>
             <div>
               <label htmlFor="rec-desc" className="text-sm font-medium">
-                Popis receptu
+                {t('stock.recipeDescLabel')}
               </label>
               <input
                 id="rec-desc"
@@ -437,12 +440,14 @@ export function StockAndRecipesView() {
                 value={recipeDesc}
                 onChange={(e) => setRecipeDesc(e.target.value)}
                 className="aura-input"
-                placeholder="Bez kuřecího, s borůvkami"
+                placeholder={t('stock.recipeDescPlaceholder')}
               />
             </div>
 
             <div className="rounded-lg border p-3" style={{ borderColor: 'var(--border-subtle)' }}>
-              <div className="mb-2 text-xs font-semibold">Složky receptu ({recipeLines.reduce((s, l) => s + l.grams, 0)} g)</div>
+              <div className="mb-2 text-xs font-semibold">
+                {t('stock.recipeLinesHeader', { grams: recipeLines.reduce((s, l) => s + l.grams, 0) })}
+              </div>
               <ul className="m-0 mb-3 list-none space-y-1 p-0 text-xs">
                 {recipeLines.map((line) => {
                   const ing = ingredients.find((i) => i.id === line.refId);
@@ -456,7 +461,7 @@ export function StockAndRecipesView() {
               </ul>
               <div className="grid grid-cols-3 gap-2">
                 <select
-                  aria-label="Přidat surovinu do receptu"
+                  aria-label={t('stock.addIngredientToRecipeAria')}
                   value={lineIngId}
                   onChange={(e) => setLineIngId(e.target.value)}
                   className="aura-input col-span-2 text-xs"
@@ -472,7 +477,7 @@ export function StockAndRecipesView() {
                   min={1}
                   value={lineGrams}
                   onChange={(e) => setLineGrams(e.target.value)}
-                  aria-label="Gramáž složky"
+                  aria-label={t('stock.lineGramsAria')}
                   className="aura-input text-xs tabular-nums"
                 />
               </div>
@@ -491,7 +496,7 @@ export function StockAndRecipesView() {
                 }
                 className="aura-btn-secondary mt-2 w-full text-xs"
               >
-                + Přidat složku do receptu
+                {t('stock.addRecipeLineCta')}
               </button>
             </div>
 
@@ -531,7 +536,7 @@ export function StockAndRecipesView() {
           <form onSubmit={handleProduceBatch} className="space-y-3">
             <div>
               <label htmlFor="batch-recipe" className="text-sm font-medium">
-                Vyberte recept pro výrobu šarže
+                {t('stock.selectBatchRecipeLabel')}
               </label>
               <select
                 id="batch-recipe"

@@ -215,11 +215,9 @@ export function DogsAndHealthView() {
     });
     setRestNotes('');
     if (res.flaggedPlanIds.length > 0) {
-      setFlaggedNotice(
-        `Omezení uloženo. Budoucí jídelníčky (${res.flaggedPlanIds.length}) byly okamžitě označeny k revizi.`,
-      );
+      setFlaggedNotice(t('dogs.restrictionSavedFlagged', { count: res.flaggedPlanIds.length }));
     } else {
-      setFlaggedNotice('Omezení bylo uloženo a aktivováno pro plánovač i deník.');
+      setFlaggedNotice(t('dogs.restrictionSavedActive'));
     }
   };
 
@@ -296,7 +294,7 @@ export function DogsAndHealthView() {
       link.remove();
       URL.revokeObjectURL(url);
     }
-    setPdfFeedback(`PDF report připraven: ${pdf.fileName}`);
+    setPdfFeedback(t('dogs.pdfReadyFeedback', { fileName: pdf.fileName }));
   };
 
   return (
@@ -318,7 +316,7 @@ export function DogsAndHealthView() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   className="aura-input"
-                  placeholder="Např. Argo"
+                  placeholder={t('dogs.namePlaceholder')}
                 />
               </div>
               <div>
@@ -345,7 +343,7 @@ export function DogsAndHealthView() {
               }))}
               value={breedId}
               onChange={setBreedId}
-              placeholder="Hledat plemeno (např. Border kolie, Doga)..."
+              placeholder={t('dogs.breedPlaceholder')}
             />
 
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -562,12 +560,12 @@ export function DogsAndHealthView() {
                   <div>
                     <h2 className="m-0 text-xl font-bold">{activeDog.name}</h2>
                     <p className="m-0 text-xs" style={{ color: 'var(--text-muted)' }}>
-                      Věk: {activeTargets.ageMonths} měs. | {activeDog.currentWeightKg} kg | BCS {activeDog.bcs}/9
+                      {t('dogs.ageMonthsShort', { months: activeTargets.ageMonths })} | {activeDog.currentWeightKg} kg | BCS {activeDog.bcs}/9
                     </p>
                   </div>
                 </div>
                 <select
-                  aria-label="Rychlá změna aktivity psa"
+                  aria-label={t('dogs.quickActivityAria')}
                   value={activeDog.activityLevel}
                   onChange={(e) => void handleQuickActivityChange(e.target.value as ActivityLevel)}
                   className="aura-input w-auto text-xs"
@@ -581,15 +579,15 @@ export function DogsAndHealthView() {
 
               <div className="grid grid-cols-3 gap-2 text-center">
                 <div className="rounded-lg p-2.5" style={{ backgroundColor: 'var(--bg-elevated)' }}>
-                  <div className="text-xs" style={{ color: 'var(--text-muted)' }}>MER / den</div>
+                  <div className="text-xs" style={{ color: 'var(--text-muted)' }}>{t('dogs.merPerDay')}</div>
                   <div className="font-display tabular-nums text-lg font-bold">{activeTargets.merKcal} kcal</div>
                 </div>
                 <div className="rounded-lg p-2.5" style={{ backgroundColor: 'var(--bg-elevated)' }}>
-                  <div className="text-xs" style={{ color: 'var(--text-muted)' }}>BARF / den</div>
+                  <div className="text-xs" style={{ color: 'var(--text-muted)' }}>{t('dogs.barfPerDay')}</div>
                   <div className="font-display tabular-nums text-lg font-bold">{activeTargets.dailyFoodGrams} g</div>
                 </div>
                 <div className="rounded-lg p-2.5" style={{ backgroundColor: 'var(--bg-elevated)' }}>
-                  <div className="text-xs" style={{ color: 'var(--text-muted)' }}>Ca:P cíl</div>
+                  <div className="text-xs" style={{ color: 'var(--text-muted)' }}>{t('dogs.caPTarget')}</div>
                   <div className="font-display tabular-nums text-lg font-bold">
                     {activeTargets.caToPRatioMin}-{activeTargets.caToPRatioMax}
                   </div>
@@ -656,8 +654,12 @@ export function DogsAndHealthView() {
 
               {profileVersions.length > 0 && (
                 <div className="mt-3 text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {t('dogs.profileHistoryTitle')}: {profileVersions.length} verzí (poslední:{' '}
-                  {profileVersions[0].weightKg} kg, {profileVersions[0].calculatedMerKcal} kcal)
+                  {t('dogs.profileHistoryTitle')}:{' '}
+                  {t('dogs.profileVersionsSummary', {
+                    count: profileVersions.length,
+                    weight: profileVersions[0].weightKg,
+                    kcal: profileVersions[0].calculatedMerKcal,
+                  })}
                 </div>
               )}
             </section>
@@ -673,7 +675,7 @@ export function DogsAndHealthView() {
               <form onSubmit={handleAddRestriction} className="mb-4 space-y-2.5">
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <select
-                    aria-label="Typ omezení"
+                    aria-label={t('dogs.restrictionTypeAria')}
                     value={restType}
                     onChange={(e) => setRestType(e.target.value as RestrictionType)}
                     className="aura-input text-sm"
@@ -686,7 +688,7 @@ export function DogsAndHealthView() {
                   </select>
 
                   <select
-                    aria-label="Skupina alergenů"
+                    aria-label={t('dogs.allergenGroupAria')}
                     value={restGroup}
                     onChange={(e) => setRestGroup(e.target.value as AllergenGroupKey)}
                     className="aura-input text-sm"
@@ -703,7 +705,7 @@ export function DogsAndHealthView() {
                   type="text"
                   value={restNotes}
                   onChange={(e) => setRestNotes(e.target.value)}
-                  placeholder="Poznámka (např. svědění uší po kuřecím)"
+                  placeholder={t('dogs.restrictionNotesPlaceholder')}
                   className="aura-input text-sm"
                 />
 
@@ -782,7 +784,7 @@ export function DogsAndHealthView() {
                   type="number"
                   step="0.1"
                   min={0.5}
-                  aria-label="Nová hmotnost (kg)"
+                  aria-label={t('dogs.newWeightAria')}
                   value={logWeightVal}
                   onChange={(e) => setLogWeightVal(e.target.value)}
                   className="aura-input tabular-nums"
@@ -795,10 +797,10 @@ export function DogsAndHealthView() {
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--border-strong)' }}>
-                    <th className="py-1.5">Datum</th>
-                    <th className="py-1.5">Hmotnost</th>
+                    <th className="py-1.5">{t('dogs.colDate')}</th>
+                    <th className="py-1.5">{t('dogs.colWeight')}</th>
                     <th className="py-1.5">BCS</th>
-                    <th className="py-1.5">Poznámka</th>
+                    <th className="py-1.5">{t('dogs.colNotes')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -819,7 +821,7 @@ export function DogsAndHealthView() {
               <form onSubmit={handleLogHealth} className="space-y-2.5">
                 <div className="grid grid-cols-2 gap-2">
                   <select
-                    aria-label="Typ zdravotního záznamu"
+                    aria-label={t('dogs.healthEventTypeAria')}
                     value={healthType}
                     onChange={(e) => setHealthType(e.target.value as HealthEventType)}
                     className="aura-input text-sm"
@@ -901,19 +903,19 @@ export function DogsAndHealthView() {
                   required
                   value={healthTitle}
                   onChange={(e) => setHealthTitle(e.target.value)}
-                  placeholder="Název záznamu (např. Ideální stolice / Očkování vzteklina)"
+                  placeholder={t('dogs.healthTitlePlaceholder')}
                   className="aura-input text-sm"
                 />
                 <input
                   type="text"
                   value={healthNotes}
                   onChange={(e) => setHealthNotes(e.target.value)}
-                  placeholder="Podrobnosti pro veterináře"
+                  placeholder={t('dogs.healthNotesPlaceholder')}
                   className="aura-input text-sm"
                 />
                 <CompressedPhotoInput
                   id="health-attachment"
-                  label="Přiložit lékařskou zprávu (komprese max 1200 px)"
+                  label={t('dogs.healthAttachmentLabel')}
                   onCompressed={(res) => setHealthAttachmentDataUrl(res.dataUrl)}
                 />
                 <button type="submit" className="aura-btn-secondary w-full">
@@ -931,7 +933,7 @@ export function DogsAndHealthView() {
                     <strong>
                       {ev.occurredAt.slice(0, 10)} [{t(`dogs.event${ev.eventType}`)}] {ev.title}
                     </strong>
-                    {ev.stoolScore !== null && ` | Skóre ${ev.stoolScore}/7`}
+                    {ev.stoolScore !== null && ` | ${t('dogs.stoolScoreShort', { score: ev.stoolScore })}`}
                     {ev.severity !== null && ` | ${ev.severity}/5`}
                     {ev.medicationDosage && ` | ${ev.medicationDosage}`}
                     {ev.medicationFrequency && ` (${ev.medicationFrequency})`}

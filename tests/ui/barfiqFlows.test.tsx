@@ -1,15 +1,23 @@
 // We walk through the full BARFiq screens just like a real dog owner clicking buttons on a phone or computer.
 // This confirms that legal consent blocks entry, allergies protect automatic menus, and community labels update live.
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/App';
 import { createBarfiqDatabase } from '../../src/db/barfiqDb';
-import '../../src/i18n';
+import i18n from '../../src/i18n';
+
+beforeEach(async () => {
+  // We isolate offline UI tests from any developer .env.local Supabase keys so local-mode buttons always render deterministically.
+  vi.stubEnv('VITE_SUPABASE_URL', '');
+  vi.stubEnv('VITE_SUPABASE_PUBLISHABLE_KEY', '');
+  await i18n.changeLanguage('cs');
+});
 
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+  vi.unstubAllEnvs();
 });
 
 describe('BARFiq end-to-end Czech UI flows', () => {
@@ -53,11 +61,17 @@ describe('BARFiq end-to-end Czech UI flows', () => {
     // Default allergy group is POULTRY (Drůbež) with CONFIRMED_ALLERGY.
     await user.click(screen.getByRole('button', { name: /Přidat omezení/i }));
     expect(
-      await screen.findByText(/Omezení bylo uloženo a aktivováno pro plánovač i deník/i),
+      await screen.findByText(
+        /Omezení bylo uloženo a aktivováno pro plánovač i deník/i,
+        undefined,
+        { timeout: 5000 },
+      ),
     ).toBeInTheDocument();
 
-    // 3. DoD #3: Generate a deterministic 7-day meal plan and stock-deducted shopping list.
+    // 3. DoD #3 + v2.2 ILP & Retrospective Shopping: Generate a deterministic 7-day meal plan and stock-deducted shopping list.
     await user.click(within(desktopNav).getByRole('button', { name: 'Plánovač' }));
+    expect(screen.getByText(/Pouze dostupné zásoby \(ILP\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Retrospektivní audit a korekční nákup/i)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Automaticky sestavit 7 dní/i }));
 
     const suitableBadges = await screen.findAllByText('VHODNÉ', undefined, { timeout: 5000 });
@@ -79,18 +93,41 @@ describe('BARFiq end-to-end Czech UI flows', () => {
     await user.click(screen.getByRole('button', { name: /Zapsat krmení/i }));
 
     expect(await screen.findByText(/Neměnný snapshot/i, undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getByText(/Granulární bilance: Ca:P a Omega-3/i)).toBeInTheDocument();
     expect(screen.getByText(/Vrstva 1: Přesné mikroživiny/i)).toBeInTheDocument();
     expect(screen.getByText(/Vrstva 2: Funkční a bioaktivní látky/i)).toBeInTheDocument();
     expect(screen.getAllByText(/neznámé/i).length).toBeGreaterThan(0);
 
-    // 5. DoD #6: Submit a community product and verify PENDING_REVIEW -> VERIFIED admin promotion.
+    // 5. DoD #6 + v2.2 Community Safety Filtering: verify unsafe poultry recipe is hidden by default and locked behind severe warning when revealed.
     await user.click(within(desktopNav).getByRole('button', { name: 'Katalog a účet' }));
     // Pre-seeded incomplete derivatives product must display NELZE OVĚŘIT.
     expect((await screen.findAllByText('NELZE OVĚŘIT', undefined, { timeout: 5000 })).length).toBeGreaterThan(0);
 
-    await user.type(screen.getByLabelText(/Značka/i), 'MasoProPsy');
-    await user.type(screen.getByLabelText(/Název produktu/i), 'Hovězí komplet čistý');
+    // Unsafe poultry community recipe must be hidden by default for poultry-allergic Argo.
+    expect(screen.queryByText(/Drůbeží kloubní miska/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Skryto 1 nebezpečných receptů/i)).toBeInTheDocument();
+
+    // Revealing unsafe recipes locks the poultry recipe behind a severe warning until explicitly acknowledged.
+    const hideUnsafeCheckbox = screen.getByLabelText(/Skrýt nebezpečné recepty pro aktivního psa/i);
+    await user.click(hideUnsafeCheckbox);
+    expect(await screen.findByText(/Drůbeží kloubní miska/i)).toBeInTheDocument();
+    expect(screen.getByText(/UZAMČENO: Závažné porušení bezpečnosti/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Uzamčeno kvůli bezpečnosti/i })).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText(/Značka/i), { target: { value: 'MasoProPsy' } });
+    fireEvent.change(screen.getByLabelText(/Název produktu/i), {
+      target: { value: 'Hovězí komplet čistý' },
+    });
+    expect(screen.getByLabelText(/Značka/i)).toHaveValue('MasoProPsy');
     await user.click(screen.getByRole('button', { name: /Přidat komunitní produkt/i }));
+
+    await waitFor(
+      async () => {
+        const created = await db.catalogItems.filter((c) => c.brand === 'MasoProPsy').toArray();
+        expect(created.length).toBe(1);
+      },
+      { timeout: 5000 },
+    );
 
     expect(
       await screen.findByText(/MasoProPsy - Hovězí komplet čistý/i, undefined, { timeout: 5000 }),
@@ -107,6 +144,11 @@ describe('BARFiq end-to-end Czech UI flows', () => {
       ),
     ).toBeInTheDocument();
 
+    // 6. v2.2 Localization: switch live from Czech (default) to English and verify translated navigation.
+    await user.click(screen.getByRole('button', { name: 'Jazyk' }));
+    expect(await within(desktopNav).findByRole('button', { name: 'Diary' })).toBeInTheDocument();
+    expect(within(desktopNav).getByRole('button', { name: 'Planner' })).toBeInTheDocument();
+
     await db.delete();
-  }, 20000);
+  }, 30000);
 });

@@ -118,6 +118,16 @@ export function CatalogAndHouseholdView() {
     [ingredients, catalogItems, compVersions, recipeVersions],
   );
 
+  // We pre-compute safety badges once when catalog or allergies change so typing in forms stays instant.
+  const catalogItemsWithVerdicts = useMemo(
+    () =>
+      catalogItems.map((item) => ({
+        item,
+        verdict: checkEligibility('CATALOG_ITEM', item.id, restrictions, ctx),
+      })),
+    [catalogItems, restrictions, ctx],
+  );
+
   if (!currentUser || !activeHouseholdId) {
     return null;
   }
@@ -157,7 +167,7 @@ export function CatalogAndHouseholdView() {
     setBrand('');
     setProductName('');
     setLabelPhotoDataUrl(null);
-    setFeedback('Produkt byl okamžitě zveřejněn se štítkem Čeká na schválení.');
+    setFeedback(t('catalog.productSubmittedFeedback'));
   };
 
   const handleCreateHousehold = async (e: React.FormEvent) => {
@@ -193,7 +203,7 @@ export function CatalogAndHouseholdView() {
       await repo.acceptInvitation(joinCode, currentUser);
       setJoinCode('');
       await refreshHouseholds();
-      setFeedback('Připojení k domácnosti proběhlo úspěšně.');
+      setFeedback(t('catalog.joinedHouseholdFeedback'));
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Neplatný zvací kód.');
     }
@@ -203,11 +213,11 @@ export function CatalogAndHouseholdView() {
     e.preventDefault();
     if (!cloudUrl.trim() || !cloudKey.trim()) {
       saveSupabaseRuntimeConfig(null);
-      setFeedback('Cloudové nastavení vymazáno - aplikace běží čistě offline.');
+      setFeedback(t('catalog.cloudClearedFeedback'));
       return;
     }
     saveSupabaseRuntimeConfig({ url: cloudUrl.trim(), publishableKey: cloudKey.trim() });
-    setFeedback('Supabase připojení uloženo.');
+    setFeedback(t('catalog.cloudSavedFeedback'));
   };
 
   return (
@@ -227,9 +237,7 @@ export function CatalogAndHouseholdView() {
         <section className="aura-card p-5">
           <h1 className="m-0 mb-3 text-2xl font-bold">{t('catalog.communityProductsTitle')}</h1>
           <div className="space-y-3">
-            {catalogItems.map((item) => {
-              const verdict = checkEligibility('CATALOG_ITEM', item.id, restrictions, ctx);
-              return (
+            {catalogItemsWithVerdicts.map(({ item, verdict }) => (
                 <div
                   key={item.id}
                   className="rounded-lg border p-3.5"
@@ -273,7 +281,7 @@ export function CatalogAndHouseholdView() {
                           type="button"
                           onClick={async () => {
                             await repo.confirmCommunityProduct(item.id, currentUser.id, false);
-                            setFeedback('Potvrzení správnosti uloženo.');
+                            setFeedback(t('catalog.confirmSavedFeedback'));
                           }}
                           className="aura-btn-secondary text-xs"
                         >
@@ -287,7 +295,7 @@ export function CatalogAndHouseholdView() {
                         type="button"
                         onClick={async () => {
                           await repo.confirmCommunityProduct(item.id, currentUser.id, true);
-                          setFeedback('Produkt schválen administrátorem jako Ověřený komunitní údaj.');
+                          setFeedback(t('catalog.adminVerifiedFeedback'));
                         }}
                         className="aura-btn-primary text-xs"
                       >
@@ -304,7 +312,7 @@ export function CatalogAndHouseholdView() {
                           currentUser.id,
                           'Nahlášena nepřesnost složení na etiketě',
                         );
-                        setFeedback('Hlášení chyby bylo odesláno ke kontrole.');
+                        setFeedback(t('catalog.reportSentFeedback'));
                       }}
                       className="aura-btn-secondary text-xs"
                     >
@@ -313,8 +321,7 @@ export function CatalogAndHouseholdView() {
                     </button>
                   </div>
                 </div>
-              );
-            })}
+              ))}
           </div>
         </section>
 
@@ -334,12 +341,12 @@ export function CatalogAndHouseholdView() {
                   value={brand}
                   onChange={(e) => setBrand(e.target.value)}
                   className="aura-input"
-                  placeholder="Např. Vetamix"
+                  placeholder={t('catalog.brandPlaceholder')}
                 />
               </div>
               <div>
                 <label htmlFor="comm-type" className="text-xs font-medium">
-                  Typ produktu
+                  {t('catalog.productTypeLabel')}
                 </label>
                 <select
                   id="comm-type"
@@ -347,10 +354,10 @@ export function CatalogAndHouseholdView() {
                   onChange={(e) => setItemType(e.target.value as CatalogItemType)}
                   className="aura-input"
                 >
-                  <option value="BARF_MIX">BARF směs</option>
-                  <option value="CANNED">Konzerva</option>
-                  <option value="TREAT">Pamlsek</option>
-                  <option value="SUPPLEMENT">Doplněk stravy</option>
+                  <option value="BARF_MIX">{t('catalog.typeBARF_MIX')}</option>
+                  <option value="CANNED">{t('catalog.typeCANNED')}</option>
+                  <option value="TREAT">{t('catalog.typeTREAT')}</option>
+                  <option value="SUPPLEMENT">{t('catalog.typeSUPPLEMENT')}</option>
                 </select>
               </div>
             </div>
@@ -366,13 +373,13 @@ export function CatalogAndHouseholdView() {
                 value={productName}
                 onChange={(e) => setProductName(e.target.value)}
                 className="aura-input"
-                placeholder="Např. Jehněčí BARF komplet"
+                placeholder={t('catalog.productNamePlaceholder')}
               />
             </div>
 
             <div>
               <label htmlFor="comm-primary-ing" className="text-xs font-medium">
-                Hlavní surovina (pro kontrolu alergenů)
+                {t('catalog.primaryIngredientLabel')}
               </label>
               <select
                 id="comm-primary-ing"
@@ -391,7 +398,7 @@ export function CatalogAndHouseholdView() {
 
             <div>
               <label htmlFor="comm-label-text" className="text-xs font-medium">
-                Text složení z etikety
+                {t('catalog.rawLabelTextLabel')}
               </label>
               <input
                 id="comm-label-text"
@@ -427,7 +434,7 @@ export function CatalogAndHouseholdView() {
 
             <CompressedPhotoInput
               id="comm-label-photo"
-              label="Fotografie etikety (automatická komprese max 1200 px)"
+              label={t('catalog.labelPhotoField')}
               onCompressed={async (res) => {
                 setLabelPhotoDataUrl(res.dataUrl);
                 const path = await uploadCompressedMediaToStorage(
@@ -570,7 +577,7 @@ export function CatalogAndHouseholdView() {
                             rec.id,
                             activeHouseholdId,
                           );
-                          setFeedback(`Recept "${rec.name}" uložen do vaší domácnosti.`);
+                          setFeedback(t('catalog.recipeCopiedFeedback', { name: rec.name }));
                         }}
                         className="aura-btn-secondary text-xs disabled:cursor-not-allowed disabled:opacity-50"
                       >
@@ -648,7 +655,7 @@ export function CatalogAndHouseholdView() {
                 className="aura-input flex-1"
               />
               <select
-                aria-label="Role pozvaného člena"
+                aria-label={t('catalog.inviteRoleAria')}
                 value={inviteRole}
                 onChange={(e) => setInviteRole(e.target.value as Exclude<HouseholdRole, 'OWNER'>)}
                 className="aura-input w-28 text-xs"
@@ -665,7 +672,7 @@ export function CatalogAndHouseholdView() {
 
           {lastInviteCode && (
             <p className="m-0 text-xs font-semibold" style={{ color: 'var(--aura-phthalo)' }}>
-              Zvací kód pro nového člena: <span className="font-display">{lastInviteCode}</span>
+              {t('catalog.inviteCodeReceipt')}: <span className="font-display">{lastInviteCode}</span>
             </p>
           )}
 
@@ -675,7 +682,7 @@ export function CatalogAndHouseholdView() {
                 type="text"
                 value={newHouseholdName}
                 onChange={(e) => setNewHouseholdName(e.target.value)}
-                placeholder="Název nové domácnosti"
+                placeholder={t('catalog.newHouseholdPlaceholder')}
                 className="aura-input text-xs"
               />
               <button type="submit" className="aura-btn-secondary shrink-0 text-xs">
@@ -744,7 +751,7 @@ export function CatalogAndHouseholdView() {
               onClick={async () => {
                 const res = await pruneHistoricalLocalCache(db);
                 setFeedback(
-                  `Lokální cache vyčištěna (smazáno ${res.prunedFeedingEvents} starších synchronizovaných záznamů).`,
+                  t('catalog.cachePrunedFeedback', { count: res.prunedFeedingEvents }),
                 );
               }}
               className="aura-btn-secondary text-xs"

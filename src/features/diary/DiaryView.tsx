@@ -134,7 +134,7 @@ export function DiaryView() {
         refKind: 'RECIPE_VERSION',
         refId: rec.activeVersionId,
         label: rec.name,
-        sublabel: 'Recept',
+        sublabel: t('diary.recipeSublabel'),
         stockLotId: null,
       });
     }
@@ -235,7 +235,7 @@ export function DiaryView() {
 
     setNotes('');
     setOverrideConfirmed(false);
-    setStatusMessage(`${activeSource.label} (${numericGrams} g) uloženo.`);
+    setStatusMessage(t('diary.savedFeedback', { label: activeSource.label, grams: numericGrams }));
   };
 
   const handleLoadOlderCloud = async () => {
@@ -277,7 +277,7 @@ export function DiaryView() {
                 setSelectedSourceKey(val);
                 setOverrideConfirmed(false);
               }}
-              placeholder="Hledat maso, produkt, recept nebo šarži..."
+              placeholder={t('diary.searchFeedPlaceholder')}
             />
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -322,7 +322,7 @@ export function DiaryView() {
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 className="aura-input"
-                placeholder="Např. snědeno s chutí, přidána lžíce vody"
+                placeholder={t('diary.notesPlaceholder')}
               />
             </div>
 
@@ -386,7 +386,7 @@ export function DiaryView() {
                 </div>
                 <div className="rounded-lg p-3" style={{ backgroundColor: 'var(--bg-elevated)' }}>
                   <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                    BARF cíl / den
+                    {t('diary.barfTargetPerDay')}
                   </div>
                   <div className="font-display tabular-nums text-2xl font-bold">
                     {targets.dailyFoodGrams} g
@@ -395,7 +395,7 @@ export function DiaryView() {
               </div>
               <dl className="mt-4 space-y-1.5 text-sm">
                 <div className="flex justify-between">
-                  <dt style={{ color: 'var(--text-muted)' }}>Energie (MER)</dt>
+                  <dt style={{ color: 'var(--text-muted)' }}>{t('diary.energyMerLabel')}</dt>
                   <dd className="m-0 font-display tabular-nums font-semibold">
                     {targets.merKcal} {t('app.kcal')}
                   </dd>
@@ -406,13 +406,13 @@ export function DiaryView() {
                     {periodBalance?.caToPRatio !== null && periodBalance?.caToPRatio !== undefined
                       ? `${periodBalance.caToPRatio}:1`
                       : t('app.unknown')}{' '}
-                    (cíl {targets.caToPRatioMin}-{targets.caToPRatioMax}:1)
+                    ({t('diary.targetShort')} {targets.caToPRatioMin}-{targets.caToPRatioMax}:1)
                   </dd>
                 </div>
               </dl>
             </div>
 
-            <div className="mt-4 flex flex-wrap gap-1.5" role="group" aria-label="Sledované období">
+            <div className="mt-4 flex flex-wrap gap-1.5" role="group" aria-label={t('diary.windowAriaLabel')}>
               {([1, 7, 14, 30, 60] as const).map((d) => (
                 <button
                   key={d}
@@ -544,10 +544,10 @@ export function DiaryView() {
             <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr style={{ borderBottom: '1px solid var(--border-strong)' }}>
-                  <th className="py-2 pr-3">Mikroživina</th>
-                  <th className="py-2 pr-3">Průměr / den</th>
-                  <th className="py-2 pr-3">Cíl FEDIAF</th>
-                  <th className="py-2">Stav</th>
+                  <th className="py-2 pr-3">{t('diary.colNutrient')}</th>
+                  <th className="py-2 pr-3">{t('diary.colDailyAvg')}</th>
+                  <th className="py-2 pr-3">{t('diary.colTarget')}</th>
+                  <th className="py-2">{t('diary.colStatus')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -687,7 +687,7 @@ export function DiaryView() {
 
         {olderCloudFeedings.length > 0 && (
           <div className="mt-4 border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
-            <h3 className="m-0 mb-2 text-sm font-semibold">Starší záznamy ze serveru</h3>
+            <h3 className="m-0 mb-2 text-sm font-semibold">{t('diary.olderCloudTitle')}</h3>
             {olderCloudFeedings.map((ev) => (
               <div key={ev.id} className="text-xs py-1">
                 {ev.fedAt.slice(0, 10)}: {ev.items.map((i) => `${i.label} (${i.grams} g)`).join(', ')}
