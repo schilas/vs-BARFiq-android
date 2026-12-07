@@ -1051,9 +1051,10 @@ export class BarfiqRepository {
     }
     await this.requireHouseholdRole(dog.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
 
-    const [restrictions, stockLots, ctx] = await Promise.all([
+    const [restrictions, stockLots, recentSnapshots, ctx] = await Promise.all([
       this.db.dogRestrictions.where('dogId').equals(dogId).toArray(),
       this.db.stockLots.where('householdId').equals(dog.householdId).toArray(),
+      this.db.feedingSnapshots.where('dogId').equals(dogId).toArray(),
       this.buildEligibilityContext(dog.householdId),
     ]);
 
@@ -1064,6 +1065,7 @@ export class BarfiqRepository {
       targets,
       restrictions,
       stockLots,
+      recentSnapshots,
       ctx,
       startDate,
       days,
@@ -1091,10 +1093,11 @@ export class BarfiqRepository {
     }
     await this.requireHouseholdRole(plan.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
 
-    const [existingMeals, restrictions, stockLots, ctx] = await Promise.all([
+    const [existingMeals, restrictions, stockLots, recentSnapshots, ctx] = await Promise.all([
       this.db.plannedMeals.where('mealPlanId').equals(mealPlanId).toArray(),
       this.db.dogRestrictions.where('dogId').equals(dog.id).toArray(),
       this.db.stockLots.where('householdId').equals(plan.householdId).toArray(),
+      this.db.feedingSnapshots.where('dogId').equals(dog.id).toArray(),
       this.buildEligibilityContext(plan.householdId),
     ]);
 
@@ -1104,6 +1107,7 @@ export class BarfiqRepository {
       targets,
       restrictions,
       stockLots,
+      recentSnapshots,
       ctx,
       startDate: plan.startDate,
       days: 7,

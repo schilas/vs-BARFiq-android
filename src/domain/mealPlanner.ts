@@ -5,6 +5,7 @@ import type {
   Dog,
   DogNutritionalTargets,
   DogRestriction,
+  FeedingSnapshot,
   Ingredient,
   IngredientCategory,
   MealPlan,
@@ -16,12 +17,19 @@ import type {
 } from '../types/domain';
 import { checkEligibility, type EligibilityCatalogContext } from './eligibilityEngine';
 import { sortLotsFefo } from './recipeBatching';
+import {
+  buildRotationPenalties,
+  rankCandidatesByRotation,
+  scoreIngredientRotationPenalty,
+  type RotationPenaltyTable,
+} from './rotationEngine';
 
 export interface GenerateWeeklyPlanParams {
   dog: Dog;
   targets: DogNutritionalTargets;
   restrictions: DogRestriction[];
   stockLots: StockLot[];
+  recentSnapshots?: FeedingSnapshot[];
   ctx: EligibilityCatalogContext;
   startDate: string; // YYYY-MM-DD
   days: number;
@@ -81,7 +89,7 @@ function getSafeIngredientsByCategory(
   return [...suitable, ...preferenceOnly];
 }
 
-// We try to take the needed amount from safe, unexpired household stock (soonest expiry first) before picking a catalog item.
+// We try to take the needed amount from safe, unexpired household stock (soonest expiry first) before picking a fresh catalog variety.
 function pickItemWithStockPreference(
   category: IngredientCategory,
   neededGrams: number,
@@ -91,36 +99,56 @@ function pickItemWithStockPreference(
   restrictions: DogRestriction[],
   ctx: EligibilityCatalogContext,
   monoproteinSource?: AllergenGroupKey | null,
+  rotationTable?: RotationPenaltyTable,
 ): { refKind: 'INGREDIENT' | 'STOCK_LOT'; refId: string; label: string; grams: number } | null {
   const safeGrams = Math.max(1, Math.round(neededGrams));
 
-  // First check safe household stock matching this BARF food group.
-  for (const lot of safeLotsFefo) {
-    const available = virtualStockGrams.get(lot.id) ?? 0;
-    if (available < 5) {
-      continue;
-    }
-    if (lot.refKind === 'INGREDIENT') {
-      const ing = ctx.ingredientsById[lot.refId];
-      if (ing && ing.category === category && matchesMonoproteinRule(ing, monoproteinSource)) {
-        const take = Math.min(safeGrams, Math.round(available));
-        virtualStockGrams.set(lot.id, available - take);
-        return {
-          refKind: 'STOCK_LOT',
-          refId: lot.id,
-          label: lot.label,
-          grams: take,
-        };
+  // First check safe household stock matching this BARF food group, favoring lower rotation penalty among non-urgent lots.
+  const matchingLots = safeLotsFefo
+    .filter((lot) => {
+      const available = virtualStockGrams.get(lot.id) ?? 0;
+      if (available < 5 || lot.refKind !== 'INGREDIENT') {
+        return false;
       }
-    }
+      const ing = ctx.ingredientsById[lot.refId];
+      return Boolean(ing && ing.category === category && matchesMonoproteinRule(ing, monoproteinSource));
+    })
+    .sort((a, b) => {
+      if (rotationTable) {
+        const ingA = ctx.ingredientsById[a.refId];
+        const ingB = ctx.ingredientsById[b.refId];
+        if (ingA && ingB) {
+          const penDiff =
+            scoreIngredientRotationPenalty(ingA, rotationTable) -
+            scoreIngredientRotationPenalty(ingB, rotationTable);
+          if (penDiff !== 0) {
+            return penDiff;
+          }
+        }
+      }
+      return a.expiresAt.localeCompare(b.expiresAt);
+    });
+
+  if (matchingLots.length > 0) {
+    const lot = matchingLots[0];
+    const available = virtualStockGrams.get(lot.id) ?? 0;
+    const take = Math.min(safeGrams, Math.round(available));
+    virtualStockGrams.set(lot.id, available - take);
+    return {
+      refKind: 'STOCK_LOT',
+      refId: lot.id,
+      label: lot.label,
+      grams: take,
+    };
   }
 
-  // Otherwise rotate deterministically across safe raw ingredients for natural variety.
+  // Otherwise choose the least-recently-fed safe raw ingredient using deterministic 1-5 day rotation penalties.
   const candidates = getSafeIngredientsByCategory(category, restrictions, ctx, monoproteinSource);
   if (candidates.length === 0) {
     return null;
   }
-  const chosen = candidates[dayIndex % candidates.length];
+  const ordered = rotationTable ? rankCandidatesByRotation(candidates, rotationTable) : candidates;
+  const chosen = rotationTable ? ordered[0] : ordered[dayIndex % ordered.length];
   return {
     refKind: 'INGREDIENT',
     refId: chosen.id,
@@ -142,7 +170,7 @@ function resolveMealSlotRoutines(dog: Dog, mealsPerDay: number): MealSlotRoutine
 
 // We build a complete multi-day BARF schedule that respects stock expiry, allergies, and both nutrient layers.
 export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedWeeklyPlanResult {
-  const { dog, targets, restrictions, stockLots, ctx, startDate, days, planId } = params;
+  const { dog, targets, restrictions, stockLots, recentSnapshots = [], ctx, startDate, days, planId } = params;
   const safeDays = Math.max(1, Math.min(30, days));
   const customRoutines = resolveMealSlotRoutines(dog, dog.mealsPerDay || 2);
   const mealsPerDay = customRoutines
@@ -202,6 +230,8 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
 
   for (let dayIdx = 0; dayIdx < safeDays; dayIdx += 1) {
     const plannedDate = addDaysIso(startDate, dayIdx);
+    // Compute deterministic 1-5 day cooldown penalties from recent logs and already scheduled earlier days.
+    const dayRotationTable = buildRotationPenalties(recentSnapshots, meals, plannedDate, ctx);
 
     // If the owner defined custom meal slot routines (e.g., Morning=Bones, Evening=Muscle), route each food group into matching slots.
     if (customRoutines) {
@@ -258,6 +288,7 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
               restrictions,
               ctx,
               monoproteinSource,
+              dayRotationTable,
             ),
           );
         }
@@ -273,6 +304,7 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
               restrictions,
               ctx,
               monoproteinSource,
+              dayRotationTable,
             ),
           );
         }
@@ -288,6 +320,7 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
             restrictions,
             ctx,
             monoproteinSource,
+            dayRotationTable,
           );
           if (pickedBone) {
             pushSafe(pickedBone);
@@ -316,6 +349,7 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
               restrictions,
               ctx,
               monoproteinSource,
+              dayRotationTable,
             ),
           );
         }
@@ -332,6 +366,7 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
               restrictions,
               ctx,
               monoproteinSource,
+              dayRotationTable,
             ),
           );
         }
@@ -426,6 +461,7 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
             restrictions,
             ctx,
             monoproteinSource,
+            dayRotationTable,
           ),
         );
         pushSafe(
@@ -438,6 +474,7 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
             restrictions,
             ctx,
             monoproteinSource,
+            dayRotationTable,
           ),
         );
       } else {
@@ -451,6 +488,7 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
             restrictions,
             ctx,
             monoproteinSource,
+            dayRotationTable,
           ),
         );
       }
@@ -465,6 +503,7 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
         restrictions,
         ctx,
         monoproteinSource,
+        dayRotationTable,
       );
       if (pickedBone) {
         pushSafe(pickedBone);
@@ -492,6 +531,7 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
             restrictions,
             ctx,
             monoproteinSource,
+            dayRotationTable,
           ),
         );
       }
@@ -506,6 +546,7 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
             restrictions,
             ctx,
             monoproteinSource,
+            dayRotationTable,
           ),
         );
       }

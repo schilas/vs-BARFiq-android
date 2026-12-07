@@ -126,7 +126,8 @@
     "toBuyLabel": "Dokoupit",
     "manualPricePlaceholder": "Cena (Kč)",
     "totalManualCost": "Celkem ručně zadané ceny",
-    "purchased": "Koupeno"
+    "purchased": "Koupeno",
+    "rotationActiveBanner": "Inteligentní rotace (1-5 dní): nově omezené nedávné proteiny pro pestrost: {{proteins}}"
   },
   "stock": {
     "title": "Domácí zásoby a výroba dávek",

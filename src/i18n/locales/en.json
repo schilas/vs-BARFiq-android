@@ -126,7 +126,8 @@
     "toBuyLabel": "To buy",
     "manualPricePlaceholder": "Price",
     "totalManualCost": "Total entered prices",
-    "purchased": "Purchased"
+    "purchased": "Purchased",
+    "rotationActiveBanner": "Intelligent rotation (1-5 days): recently fed proteins deprioritized for variety: {{proteins}}"
   },
   "stock": {
     "title": "Home Stock & Batch Production",

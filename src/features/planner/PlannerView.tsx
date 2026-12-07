@@ -6,6 +6,8 @@ import { useTranslation } from 'react-i18next';
 import { SafetyBadge } from '../../components/ui/SafetyBadge';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { useAppContext } from '../../context/AppContext';
+import { ALLERGEN_GROUP_LABELS } from '../../data/nutrients';
+import { buildRotationPenalties } from '../../domain/rotationEngine';
 
 export function PlannerView() {
   const { t } = useTranslation();
@@ -27,6 +29,23 @@ export function PlannerView() {
       () => db.catalogItems.filter((c) => !c.mergedIntoCatalogItemId).toArray(),
       [db],
     ) ?? [];
+  const recentSnapshots =
+    useLiveQuery(
+      async () =>
+        activeDogId ? await db.feedingSnapshots.where('dogId').equals(activeDogId).toArray() : [],
+      [db, activeDogId],
+    ) ?? [];
+
+  const rotationSummary = useMemo(() => {
+    const ctx = {
+      ingredientsById: Object.fromEntries(ingredients.map((i) => [i.id, i])),
+      catalogItemsById: Object.fromEntries(catalogItems.map((c) => [c.id, c])),
+      compositionVersionsById: {},
+      recipeVersionsById: {},
+      stockLotsById: {},
+    };
+    return buildRotationPenalties(recentSnapshots, [], startDate, ctx);
+  }, [ingredients, catalogItems, recentSnapshots, startDate]);
   const manualSourceOptions = useMemo(
     () => [
       ...ingredients.map((i) => ({
@@ -184,6 +203,15 @@ export function PlannerView() {
             <p className="m-0 mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
               {activeDog.name} - deterministický plán respektující zásoby a zakázané alergeny.
             </p>
+            {rotationSummary.penalizedProteins.length > 0 && (
+              <p className="m-0 mt-1 text-xs font-medium" style={{ color: 'var(--aura-phthalo)' }}>
+                {t('planner.rotationActiveBanner', {
+                  proteins: rotationSummary.penalizedProteins
+                    .map((g) => (locale === 'cs' ? ALLERGEN_GROUP_LABELS[g].cs : ALLERGEN_GROUP_LABELS[g].en))
+                    .join(', '),
+                })}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-end gap-2.5">

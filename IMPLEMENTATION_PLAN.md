@@ -76,10 +76,10 @@ Gap analysis completed on `2026-12-07` against `barfiq_product_requirements_prom
 - [x] Verify via TDD tests (`tests/domain/dogNeeds.test.ts`, `tests/domain/recipeAndPlanner.test.ts`) and commit
 
 ### Delta Feature 3: Intelligent Rotation (Deterministic 1-5 Day Penalty Weights)
-- [ ] Build pure deterministic `src/domain/rotationEngine.ts` scoring 1-5 day recency penalties for ingredients and protein groups from immutable snapshots and prior planned days
-- [ ] Integrate rotation penalties into `mealPlanner.ts` candidate scoring and `BarfiqRepository.generateAndSaveWeeklyPlan`
-- [ ] Surface variety/rotation summary in `PlannerView.tsx`
-- [ ] Verify via TDD tests (`tests/domain/rotationEngine.test.ts`) and commit
+- [x] Build pure deterministic `src/domain/rotationEngine.ts` scoring 1-5 day recency penalties for ingredients and protein groups from immutable snapshots and prior planned days
+- [x] Integrate rotation penalties into `mealPlanner.ts` candidate scoring and `BarfiqRepository.generateAndSaveWeeklyPlan`
+- [x] Surface variety/rotation summary in `PlannerView.tsx`
+- [x] Verify via TDD tests (`tests/domain/rotationEngine.test.ts`) and commit
 
 ### Delta Feature 1: Inventory-Driven Planning (ILP Simplex/B&B + Real-Time Reservation Locks)
 - [ ] Build pure deterministic Simplex + Branch-and-Bound ILP solver (`src/domain/ilpSolver.ts`) enforcing hard constraints `Allocation(item) <= AvailableStock(item)`
