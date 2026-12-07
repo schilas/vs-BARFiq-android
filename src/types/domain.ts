@@ -210,6 +210,8 @@ export type NutrientKey =
   | 'vit_c_mg'
   | 'taurine_mg'
   | 'omega_3_mg'
+  | 'epa_mg'
+  | 'dha_mg'
   | 'omega_6_g';
 
 export type NutrientProfilePer100g = Record<NutrientKey, number | null>;

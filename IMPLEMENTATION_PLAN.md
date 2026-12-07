@@ -48,3 +48,70 @@ Tracks all phases, components, and verification checkpoints for BARFiq Web, PWA,
 - [x] Run full verification gate (`npm test`, `npx tsc --noEmit`, `npm run lint`, `npm run build`, zero em/en-dash audit, live preview HTTP 200 smoke check)
 - [x] Create Diataxis Confluence documentation (`documentation/user_documentation.md` and `documentation/technical_documentation.md`)
 - [x] Final review, update `CONTINUITY.md` & `IMPLEMENTATION_PLAN.md`, and complete `/goal` checklist
+
+---
+
+## BARFiq v2.2 Delta Implementation Plan
+
+Gap analysis completed on `2026-12-07` against `barfiq_product_requirements_prompt_prp_v2_0.md` and existing v2.1.1 codebase. Executed iteratively via TDD (Red -> Green -> Refactor) with individual Conventional Commits per completed feature.
+
+### Delta Feature 5: Granular Nutrition (EPA/DHA + Ca:P across rolling windows)
+- [x] Extend `NutrientKey`, `NUTRIENT_DEFINITIONS`, and USDA ingredient catalog with exact `epa_mg` and `dha_mg` values (`null` = unknown)
+- [x] Extend `nutritionEngine.ts` with `omega3Breakdown` (EPA, DHA, EPA+DHA, EPA:DHA ratio) and rolling multi-day window calculations (`1 | 7 | 14 | 30 | 60` days)
+- [x] Add Granular Ca:P & EPA/DHA breakdown UI card and rolling window selector in `DiaryView.tsx`
+- [x] Verify via TDD unit tests (`tests/domain/nutritionAndFunctional.test.ts`), `tsc`, `lint`, and commit
+
+### Delta Feature 6: Data Immutability (Strict Entity Versioning & Immutable Feeding Snapshots)
+- [ ] Add `updateProductCompositionVersion` repository method + UI versioning flows for products and recipes
+- [ ] Enforce Dexie runtime immutability hooks (`barfiqDb.ts`) on `feedingSnapshots`, `dogProfileVersions`, `recipeVersions`, `productCompositionVersions`
+- [ ] Freeze `caToPRatio`, `proteinGramsByGroup`, and `entityVersionRefs` in `FeedingSnapshot` and switch `DiaryView`/`DogsAndHealthView` to `snapshotToMealNutritionSummary` (zero live re-aggregation)
+- [ ] Add PostgreSQL `BEFORE UPDATE` immutability triggers in `supabase/migrations/20261207000001_v22_delta.sql` and verify via PGlite
+- [ ] Verify via TDD tests (`tests/db/offlineSyncAndRepos.test.ts`, `tests/db/postgresSchema.test.ts`) and commit
+
+### Delta Feature 4: Diet Styles & Routines (PREY 80/10/10, Monoprotein, Custom Meal Slots)
+- [ ] Add `dietStyle` (`BARF_CLASSIC` | `PREY_80_10_10` | `MONOPROTEIN`), `monoproteinSource`, and `mealSlotRoutines` to `Dog`, `DogProfileVersion`, Zod schemas, Dexie, and SQL migration
+- [ ] Update `dogNeeds.ts` for exact PREY 80/10/10 proportions and Monoprotein rules
+- [ ] Update `mealPlanner.ts` to filter strictly to `monoproteinSource` and distribute daily gram targets into custom user-defined meal slots (e.g., Morning=Bones, Evening=Muscle)
+- [ ] Add Diet Style, Monoprotein, and Meal Slot Routine UI controls in `DogsAndHealthView.tsx` and slot labels in `PlannerView.tsx`
+- [ ] Verify via TDD tests (`tests/domain/dogNeeds.test.ts`, `tests/domain/recipeAndPlanner.test.ts`) and commit
+
+### Delta Feature 3: Intelligent Rotation (Deterministic 1-5 Day Penalty Weights)
+- [ ] Build pure deterministic `src/domain/rotationEngine.ts` scoring 1-5 day recency penalties for ingredients and protein groups from immutable snapshots and prior planned days
+- [ ] Integrate rotation penalties into `mealPlanner.ts` candidate scoring and `BarfiqRepository.generateAndSaveWeeklyPlan`
+- [ ] Surface variety/rotation summary in `PlannerView.tsx`
+- [ ] Verify via TDD tests (`tests/domain/rotationEngine.test.ts`) and commit
+
+### Delta Feature 1: Inventory-Driven Planning (ILP Simplex/B&B + Real-Time Reservation Locks)
+- [ ] Build pure deterministic Simplex + Branch-and-Bound ILP solver (`src/domain/ilpSolver.ts`) enforcing hard constraints `Allocation(item) <= AvailableStock(item)`
+- [ ] Add `StockReservation` entity, Dexie v2 `stockReservations` store, atomic lock/release/consume transactions in `repositories.ts`, and `stock_reservations` table + RLS + RPC in SQL migration
+- [ ] Integrate unreserved stock querying and ILP solver into `mealPlanner.ts` and `BarfiqRepository`
+- [ ] Surface Reserved vs Available grams in `StockAndRecipesView.tsx` and inventory-driven lock controls in `PlannerView.tsx`
+- [ ] Verify via TDD tests (`tests/domain/ilpSolver.test.ts`, `tests/db/offlineSyncAndRepos.test.ts`, `tests/db/postgresSchema.test.ts`) and commit
+
+### Delta Feature 2: Retrospective Shopping Engine (30-60d Audit + Retail Pack Rounding)
+- [ ] Build pure deterministic `src/domain/retrospectiveShopping.ts` auditing 30-60d immutable `FeedingSnapshot` logs for Ca:P, Zn, Cu, EPA/DHA deficits and >60% protein overexposure
+- [ ] Generate allergen-safe corrective shopping items deducting unreserved stock and rounding up to retail pack sizes (`packSizeGrams`, `packCount`)
+- [ ] Add repository persistence and Retrospective Audit & Corrective Shopping UI in `PlannerView.tsx`
+- [ ] Verify via TDD tests (`tests/domain/retrospectiveShopping.test.ts`) and commit
+
+### Delta Feature 7: Expanded Health Tracking & Veterinary PDF Export
+- [ ] Extend `HealthEvent` with `medicationDosage`, `medicationFrequency`, `vaccineBatch`, `nextDueDate` (+ Zod schema, Dexie, SQL migration)
+- [ ] Add contextual Symptom severity, Medication dosage/frequency, and Vaccination batch/next-due UI fields in `DogsAndHealthView.tsx`
+- [ ] Expand `vetReportPdf.ts` with dedicated Symptoms, Medications (with dosages), Vaccinations, and EPA/DHA sections
+- [ ] Verify via TDD tests (`tests/lib/imageAndPdf.test.ts`, `tests/db/offlineSyncAndRepos.test.ts`) and commit
+
+### Delta Feature 8: Community Safety Filtering (Hide/Lock Unsafe Recipes Behind Severe Warnings)
+- [ ] Add `evaluateCommunityRecipeSafety` domain helper classifying `SAFE` / `PREFERENCE_WARN` / `SEVERE_LOCK` with exact violated allergen/intolerance/vet constraints
+- [ ] Default `CatalogAndHouseholdView.tsx` to dynamically hide unsafe recipes for the active dog; lock revealed unsafe recipes behind severe UI warnings requiring explicit risk acknowledgment before unlock/save
+- [ ] Verify via TDD unit & UI tests (`tests/domain/eligibilityEngine.test.ts`, `tests/ui/barfiqFlows.test.tsx`) and commit
+
+### Delta Feature 9: Localization & GenAI Bounds (`react-i18next` CZ/EN + Determinism Audit)
+- [ ] Replace remaining hardcoded Czech UI strings across all views with `react-i18next` keys and ensure 100% CZ/EN parity (zero em/en-dashes, zero emojis)
+- [ ] Add `src/lib/i18nLanguageParser.ts` strictly bounding optional LLM assistance to UI translations and language parsing only
+- [ ] Add `tests/domain/determinismAndGenAiBounds.test.ts` proving zero GenAI/network/randomness in `src/domain/` and identical repeated ILP solver runs
+- [ ] Fix `tests/ui/barfiqFlows.test.tsx` env isolation and add v2.2 UI integration tests; commit
+
+### Final Verification & Documentation Gate
+- [ ] Run full verification suite (`npm test`, `npx tsc --noEmit`, `npm run lint`, `npm run build`, em/en-dash scan, PGlite SQL verification)
+- [ ] Update `SPEC.md`, `CONTINUITY.md`, `documentation/user_documentation.md`, and `documentation/technical_documentation.md`
+- [ ] Commit documentation updates and output final 9-feature verification checklist

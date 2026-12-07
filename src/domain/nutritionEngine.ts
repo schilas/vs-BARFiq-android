@@ -18,14 +18,36 @@ export interface NutrientAggregateEntry {
   unknownContributors: string[];
 }
 
+export interface MealOmega3Breakdown {
+  epaMg: number | null;
+  dhaMg: number | null;
+  epaPlusDhaMg: number | null;
+  epaToDhaRatio: number | null;
+  totalOmega3Mg: number | null;
+  hasUnknownSources: boolean;
+}
+
 export interface MealNutritionSummary {
   totalGrams: number;
   nutrients: Record<NutrientKey, NutrientAggregateEntry>;
   caToPRatio: number | null;
+  omega3Breakdown: MealOmega3Breakdown;
   functionalTags: FunctionalTagKey[];
 }
 
 export type NutrientBalanceStatus = 'DEFICIENT' | 'OPTIMAL' | 'EXCESS' | 'UNKNOWN';
+
+export interface PeriodOmega3Breakdown {
+  epaDailyMg: number | null;
+  dhaDailyMg: number | null;
+  epaPlusDhaDailyMg: number | null;
+  epaToDhaRatio: number | null;
+  totalOmega3DailyMg: number | null;
+  targetMinEpaDhaMg: number | null;
+  targetRecommendedEpaDhaMg: number | null;
+  status: NutrientBalanceStatus;
+  hasUnknownSources: boolean;
+}
 
 export interface PeriodNutrientEvaluation {
   key: NutrientKey;
@@ -44,10 +66,22 @@ export interface PeriodNutritionBalance {
   dailyAverageGrams: number;
   caToPRatio: number | null;
   caToPRatioStatus: NutrientBalanceStatus;
+  omega3Breakdown: PeriodOmega3Breakdown;
   nutrients: Record<NutrientKey, PeriodNutrientEvaluation>;
   deficientKeys: NutrientKey[];
   excessKeys: NutrientKey[];
   unknownKeys: NutrientKey[];
+}
+
+export interface DatedMealNutrition {
+  capturedAt: string;
+  summary: MealNutritionSummary;
+}
+
+export interface RollingWindowNutritionReport {
+  windowDays: number;
+  mealsInWindowCount: number;
+  balance: PeriodNutritionBalance;
 }
 
 export interface QuantifiedFoodLine {
@@ -189,10 +223,29 @@ export function aggregateMealNutrients(
       ? round(caEntry.knownTotal / pEntry.knownTotal, 2)
       : null;
 
+  // We isolate marine EPA and DHA from general Omega-3 so plant ALA never masks a marine fatty-acid shortfall.
+  const epaEntry = nutrients.epa_mg;
+  const dhaEntry = nutrients.dha_mg;
+  const omega3Entry = nutrients.omega_3_mg;
+  const epaMg = epaEntry.isCompletelyUnknown ? null : round(epaEntry.knownTotal, 2);
+  const dhaMg = dhaEntry.isCompletelyUnknown ? null : round(dhaEntry.knownTotal, 2);
+  const epaPlusDhaMg =
+    epaMg !== null || dhaMg !== null ? round((epaMg ?? 0) + (dhaMg ?? 0), 2) : null;
+  const epaToDhaRatio =
+    epaMg !== null && dhaMg !== null && dhaMg > 0 ? round(epaMg / dhaMg, 2) : null;
+
   return {
     totalGrams,
     nutrients,
     caToPRatio,
+    omega3Breakdown: {
+      epaMg,
+      dhaMg,
+      epaPlusDhaMg,
+      epaToDhaRatio,
+      totalOmega3Mg: omega3Entry.isCompletelyUnknown ? null : round(omega3Entry.knownTotal, 2),
+      hasUnknownSources: epaEntry.hasUnknownSources || dhaEntry.hasUnknownSources,
+    },
     functionalTags: Array.from(tagSet),
   };
 }
@@ -277,14 +330,79 @@ export function evaluatePeriodNutritionBalance(
     }
   }
 
+  // We evaluate daily EPA and DHA averages separately and combined against FEDIAF marine Omega-3 benchmarks.
+  const epaDailyMg = nutrients.epa_mg.dailyAverageKnown;
+  const dhaDailyMg = nutrients.dha_mg.dailyAverageKnown;
+  const epaPlusDhaDailyMg =
+    epaDailyMg !== null || dhaDailyMg !== null
+      ? round((epaDailyMg ?? 0) + (dhaDailyMg ?? 0), 2)
+      : null;
+  const epaToDhaRatio =
+    epaDailyMg !== null && dhaDailyMg !== null && dhaDailyMg > 0
+      ? round(epaDailyMg / dhaDailyMg, 2)
+      : null;
+  const targetMinEpaDhaMg = targets.nutrients.omega_3_mg.min;
+  const targetRecommendedEpaDhaMg = targets.nutrients.omega_3_mg.recommended;
+  const targetSafeMaxEpaDhaMg = targets.nutrients.omega_3_mg.safeMax;
+
+  let omega3Status: NutrientBalanceStatus = 'UNKNOWN';
+  if (epaPlusDhaDailyMg !== null) {
+    if (targetSafeMaxEpaDhaMg !== null && epaPlusDhaDailyMg > targetSafeMaxEpaDhaMg) {
+      omega3Status = 'EXCESS';
+    } else if (targetMinEpaDhaMg !== null && epaPlusDhaDailyMg < targetMinEpaDhaMg) {
+      omega3Status = 'DEFICIENT';
+    } else {
+      omega3Status = 'OPTIMAL';
+    }
+  }
+
   return {
     daysCount: safeDays,
     dailyAverageGrams: round(totalGrams / safeDays, 1),
     caToPRatio,
     caToPRatioStatus,
+    omega3Breakdown: {
+      epaDailyMg,
+      dhaDailyMg,
+      epaPlusDhaDailyMg,
+      epaToDhaRatio,
+      totalOmega3DailyMg: nutrients.omega_3_mg.dailyAverageKnown,
+      targetMinEpaDhaMg,
+      targetRecommendedEpaDhaMg,
+      status: omega3Status,
+      hasUnknownSources:
+        nutrients.epa_mg.hasUnknownSources || nutrients.dha_mg.hasUnknownSources,
+    },
     nutrients,
     deficientKeys,
     excessKeys,
     unknownKeys,
+  };
+}
+
+// We filter dated meals into a rolling calendar window and compute exact Ca:P and EPA/DHA averages for that span.
+export function evaluateRollingWindowNutrition(
+  datedMeals: DatedMealNutrition[],
+  targets: DogNutritionalTargets,
+  windowDays: number,
+  referenceNowIso: string = new Date().toISOString(),
+): RollingWindowNutritionReport {
+  const safeDays = Math.max(1, Math.round(windowDays));
+  const nowMs = new Date(referenceNowIso).getTime();
+  const cutoffMs = nowMs - safeDays * 24 * 60 * 60 * 1000;
+
+  const inWindow = datedMeals.filter((entry) => {
+    const t = new Date(entry.capturedAt).getTime();
+    return Number.isFinite(t) && t >= cutoffMs && t <= nowMs;
+  });
+
+  return {
+    windowDays: safeDays,
+    mealsInWindowCount: inWindow.length,
+    balance: evaluatePeriodNutritionBalance(
+      inWindow.map((entry) => entry.summary),
+      targets,
+      safeDays,
+    ),
   };
 }

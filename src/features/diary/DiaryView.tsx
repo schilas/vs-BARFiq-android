@@ -15,7 +15,10 @@ import { fetchOlderHistoryOnline } from '../../db/syncEngine';
 import { calculateDogNutritionalNeeds } from '../../domain/dogNeeds';
 import { checkEligibility, type EligibilityCatalogContext } from '../../domain/eligibilityEngine';
 import { evaluateFunctionalCoverage } from '../../domain/functionalTracker';
-import { aggregateMealNutrients, evaluatePeriodNutritionBalance } from '../../domain/nutritionEngine';
+import {
+  aggregateMealNutrients,
+  evaluateRollingWindowNutrition,
+} from '../../domain/nutritionEngine';
 import type { FeedingEvent, FoodReferenceKind } from '../../types/domain';
 
 interface SelectableFeedSource {
@@ -37,7 +40,7 @@ export function DiaryView() {
   const [fedAt, setFedAt] = useState(() => new Date().toISOString().slice(0, 16));
   const [notes, setNotes] = useState('');
   const [overrideConfirmed, setOverrideConfirmed] = useState(false);
-  const [periodDays, setPeriodDays] = useState<1 | 7 | 30>(7);
+  const [periodDays, setPeriodDays] = useState<1 | 7 | 14 | 30 | 60>(7);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [olderCloudFeedings, setOlderCloudFeedings] = useState<FeedingEvent[]>([]);
   const [olderCloudNote, setOlderCloudNote] = useState<string | null>(null);
@@ -153,30 +156,37 @@ export function DiaryView() {
     [activeDog],
   );
 
-  // Compute Layer 1 period balance and Layer 2 functional frequency over the selected window.
-  const { periodBalance, functionalReport, todayGrams } = useMemo(() => {
+  // Compute Layer 1 period balance (Ca:P and exact EPA/DHA) and Layer 2 functional frequency over the selected rolling window.
+  const { periodBalance, mealsInWindowCount, functionalReport, todayGrams } = useMemo(() => {
     if (!targets) {
-      return { periodBalance: null, functionalReport: null, todayGrams: 0 };
+      return {
+        periodBalance: null,
+        mealsInWindowCount: 0,
+        functionalReport: null,
+        todayGrams: 0,
+      };
     }
-    const nowMs = Date.now();
-    const cutoffMs = nowMs - periodDays * 24 * 60 * 60 * 1000;
-    const todayPrefix = new Date().toISOString().slice(0, 10);
+    const nowIso = new Date().toISOString();
+    const todayPrefix = nowIso.slice(0, 10);
 
-    const recent = snapshots.filter((s) => new Date(s.capturedAt).getTime() >= cutoffMs);
     const todaySum = snapshots
       .filter((s) => s.capturedAt.slice(0, 10) === todayPrefix)
       .reduce((acc, s) => acc + s.totalGrams, 0);
 
-    const mealSummaries = recent.map((snap) =>
-      aggregateMealNutrients(
+    const datedMeals = snapshots.map((snap) => ({
+      capturedAt: snap.capturedAt,
+      summary: aggregateMealNutrients(
         snap.frozenItems.map((i) => ({ refKind: i.refKind, refId: i.refId, grams: i.grams })),
         catalogCtx,
       ),
-    );
+    }));
+
+    const rolling = evaluateRollingWindowNutrition(datedMeals, targets, periodDays, nowIso);
 
     return {
-      periodBalance: evaluatePeriodNutritionBalance(mealSummaries, targets, periodDays),
-      functionalReport: evaluateFunctionalCoverage(snapshots, periodDays),
+      periodBalance: rolling.balance,
+      mealsInWindowCount: rolling.mealsInWindowCount,
+      functionalReport: evaluateFunctionalCoverage(snapshots, periodDays, nowIso),
       todayGrams: Math.round(todaySum),
     };
   }, [snapshots, targets, periodDays, catalogCtx]);
@@ -404,21 +414,125 @@ export function DiaryView() {
               </dl>
             </div>
 
-            <div className="mt-4 flex gap-1.5" role="group" aria-label="Sledované období">
-              {([1, 7, 30] as const).map((d) => (
+            <div className="mt-4 flex flex-wrap gap-1.5" role="group" aria-label="Sledované období">
+              {([1, 7, 14, 30, 60] as const).map((d) => (
                 <button
                   key={d}
                   type="button"
                   onClick={() => setPeriodDays(d)}
                   className={periodDays === d ? 'aura-btn-primary flex-1 text-xs' : 'aura-btn-secondary flex-1 text-xs'}
                 >
-                  {d === 1 ? t('diary.periodDay') : d === 7 ? t('diary.periodWeek') : t('diary.periodMonth')}
+                  {d === 1
+                    ? t('diary.periodDay')
+                    : d === 7
+                      ? t('diary.periodWeek')
+                      : d === 14
+                        ? t('diary.periodFortnight')
+                        : d === 30
+                          ? t('diary.periodMonth')
+                          : t('diary.periodSixtyDays')}
                 </button>
               ))}
             </div>
           </aside>
         )}
       </div>
+
+      {/* Granular Ca:P & EPA/DHA Omega-3 Rolling Window Breakdown */}
+      {targets && periodBalance && (
+        <section className="aura-card p-5" aria-labelledby="granular-nutrition-heading">
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h2 id="granular-nutrition-heading" className="m-0 text-lg font-bold">
+                {t('diary.granularTitle')}
+              </h2>
+              <p className="m-0 mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+                {t('diary.granularHint', { days: periodDays, meals: mealsInWindowCount })}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="rounded-lg p-3" style={{ backgroundColor: 'var(--bg-elevated)' }}>
+              <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                {t('diary.caPRatio')}
+              </div>
+              <div className="font-display tabular-nums text-xl font-bold">
+                {periodBalance.caToPRatio !== null ? `${periodBalance.caToPRatio}:1` : t('app.unknown')}
+              </div>
+              <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                {targets.caToPRatioMin}-{targets.caToPRatioMax}:1
+              </div>
+            </div>
+
+            <div className="rounded-lg p-3" style={{ backgroundColor: 'var(--bg-elevated)' }}>
+              <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                {t('diary.caDailyLabel')}
+              </div>
+              <div className="font-display tabular-nums text-xl font-bold">
+                {periodBalance.nutrients.ca_g.dailyAverageKnown !== null
+                  ? `${periodBalance.nutrients.ca_g.dailyAverageKnown} g`
+                  : t('app.unknown')}
+              </div>
+              <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                {t('diary.pDailyLabel')}:{' '}
+                {periodBalance.nutrients.p_g.dailyAverageKnown !== null
+                  ? `${periodBalance.nutrients.p_g.dailyAverageKnown} g`
+                  : t('app.unknown')}
+              </div>
+            </div>
+
+            <div className="rounded-lg p-3" style={{ backgroundColor: 'var(--bg-elevated)' }}>
+              <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                {t('diary.epaLabel')}
+              </div>
+              <div className="font-display tabular-nums text-xl font-bold">
+                {periodBalance.omega3Breakdown.epaDailyMg !== null
+                  ? `${periodBalance.omega3Breakdown.epaDailyMg} mg`
+                  : t('app.unknown')}
+              </div>
+            </div>
+
+            <div className="rounded-lg p-3" style={{ backgroundColor: 'var(--bg-elevated)' }}>
+              <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                {t('diary.dhaLabel')}
+              </div>
+              <div className="font-display tabular-nums text-xl font-bold">
+                {periodBalance.omega3Breakdown.dhaDailyMg !== null
+                  ? `${periodBalance.omega3Breakdown.dhaDailyMg} mg`
+                  : t('app.unknown')}
+              </div>
+            </div>
+
+            <div className="rounded-lg p-3" style={{ backgroundColor: 'var(--bg-elevated)' }}>
+              <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                {t('diary.epaDhaCombinedLabel')}
+              </div>
+              <div className="font-display tabular-nums text-xl font-bold">
+                {periodBalance.omega3Breakdown.epaPlusDhaDailyMg !== null
+                  ? `${periodBalance.omega3Breakdown.epaPlusDhaDailyMg} mg`
+                  : t('app.unknown')}
+              </div>
+              <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                {periodBalance.omega3Breakdown.targetMinEpaDhaMg !== null
+                  ? `min ${periodBalance.omega3Breakdown.targetMinEpaDhaMg} mg`
+                  : '-'}
+              </div>
+            </div>
+
+            <div className="rounded-lg p-3" style={{ backgroundColor: 'var(--bg-elevated)' }}>
+              <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                {t('diary.epaDhaRatioLabel')}
+              </div>
+              <div className="font-display tabular-nums text-xl font-bold">
+                {periodBalance.omega3Breakdown.epaToDhaRatio !== null
+                  ? `${periodBalance.omega3Breakdown.epaToDhaRatio}:1`
+                  : t('app.unknown')}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Layer 1 Micronutrients & Layer 2 Functional Bioactives */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">

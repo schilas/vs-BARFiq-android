@@ -10,6 +10,7 @@ import { evaluateFunctionalCoverage } from '../../src/domain/functionalTracker';
 import {
   aggregateMealNutrients,
   evaluatePeriodNutritionBalance,
+  evaluateRollingWindowNutrition,
 } from '../../src/domain/nutritionEngine';
 import type { Dog, FeedingSnapshot } from '../../src/types/domain';
 
@@ -130,6 +131,87 @@ describe('Layer 1 quantitative nutritionEngine (unknown !== 0)', () => {
     expect(mixSummary.nutrients.energy_kcal.isCompletelyUnknown).toBe(true);
     expect(mixSummary.nutrients.ca_g.isCompletelyUnknown).toBe(true);
     expect(mixSummary.nutrients.protein_g.isCompletelyUnknown).toBe(true);
+  });
+
+  it('tracks exact EPA and DHA Omega-3 breakdown separately from plant ALA across rolling multi-day windows', () => {
+    const ctx = {
+      ingredientsById,
+      catalogItemsById,
+      compositionVersionsById,
+      recipeVersionsById: {},
+      stockLotsById: {},
+    };
+
+    // Atlantic salmon delivers rich marine EPA and DHA, while flaxseed delivers plant ALA (0 EPA, 0 DHA).
+    const salmonSummary = aggregateMealNutrients(
+      [{ refKind: 'INGREDIENT', refId: 'ing-atlantic-salmon', grams: 100 }],
+      ctx,
+    );
+    expect(salmonSummary.nutrients.epa_mg.isCompletelyUnknown).toBe(false);
+    expect(salmonSummary.nutrients.dha_mg.isCompletelyUnknown).toBe(false);
+    expect(salmonSummary.nutrients.epa_mg.knownTotal).toBeGreaterThan(600);
+    expect(salmonSummary.nutrients.dha_mg.knownTotal).toBeGreaterThan(900);
+    expect(salmonSummary.omega3Breakdown.epaMg).toBeCloseTo(salmonSummary.nutrients.epa_mg.knownTotal, 2);
+    expect(salmonSummary.omega3Breakdown.dhaMg).toBeCloseTo(salmonSummary.nutrients.dha_mg.knownTotal, 2);
+    expect(salmonSummary.omega3Breakdown.epaPlusDhaMg).toBeCloseTo(
+      salmonSummary.nutrients.epa_mg.knownTotal + salmonSummary.nutrients.dha_mg.knownTotal,
+      2,
+    );
+    expect(salmonSummary.omega3Breakdown.epaToDhaRatio).toBeGreaterThan(0);
+
+    const flaxSummary = aggregateMealNutrients(
+      [{ refKind: 'INGREDIENT', refId: 'ing-flaxseed', grams: 10 }],
+      ctx,
+    );
+    expect(flaxSummary.nutrients.omega_3_mg.knownTotal).toBeGreaterThan(2000);
+    expect(flaxSummary.nutrients.epa_mg.knownTotal).toBe(0);
+    expect(flaxSummary.nutrients.dha_mg.knownTotal).toBe(0);
+
+    // Rolling multi-day window evaluation filters out meals outside the window and summarizes Ca:P + EPA/DHA.
+    const targets = calculateDogNutritionalNeeds(sampleDog, '2026-12-07');
+    const rolling = evaluateRollingWindowNutrition(
+      [
+        {
+          capturedAt: '2026-11-01T08:00:00Z', // Outside 14-day window
+          summary: salmonSummary,
+        },
+        {
+          capturedAt: '2026-12-05T08:00:00Z', // Inside 14-day window
+          summary: aggregateMealNutrients(
+            [
+              { refKind: 'INGREDIENT', refId: 'ing-beef-chuck', grams: 250 },
+              { refKind: 'INGREDIENT', refId: 'ing-lamb-ribs', grams: 90 },
+              { refKind: 'INGREDIENT', refId: 'ing-atlantic-salmon', grams: 100 },
+            ],
+            ctx,
+          ),
+        },
+        {
+          capturedAt: '2026-12-06T08:00:00Z', // Inside 14-day window
+          summary: aggregateMealNutrients(
+            [
+              { refKind: 'INGREDIENT', refId: 'ing-beef-chuck', grams: 250 },
+              { refKind: 'INGREDIENT', refId: 'ing-lamb-ribs', grams: 90 },
+            ],
+            ctx,
+          ),
+        },
+      ],
+      targets,
+      14,
+      '2026-12-07T12:00:00Z',
+    );
+
+    expect(rolling.windowDays).toBe(14);
+    expect(rolling.mealsInWindowCount).toBe(2);
+    expect(rolling.balance.caToPRatio).not.toBeNull();
+    expect(rolling.balance.omega3Breakdown.epaDailyMg).not.toBeNull();
+    expect(rolling.balance.omega3Breakdown.dhaDailyMg).not.toBeNull();
+    expect(rolling.balance.omega3Breakdown.epaPlusDhaDailyMg).toBeCloseTo(
+      (rolling.balance.omega3Breakdown.epaDailyMg ?? 0) +
+        (rolling.balance.omega3Breakdown.dhaDailyMg ?? 0),
+      1,
+    );
   });
 });
 
