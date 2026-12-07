@@ -87,3 +87,15 @@ export function checkEligibility(target: EligibilityTarget, restrictions: DogRes
 6. New community products publish immediately with `PENDING_REVIEW` badge and auto-promote to `VERIFIED` after 3 independent user confirmations or Admin approval.
 7. Uploaded dog/label/vet photos are compressed client-side (`<= 1200px` WebP/JPEG) before storage/upload.
 8. Offline feeding logs synchronize with idempotent operation keys without double-deducting freezer/fridge stock.
+
+## BARFiq v2.2 Delta Capabilities
+
+1. **Inventory-Driven Planning:** Deterministic Two-Phase Primal Simplex + Branch-and-Bound ILP solver (`src/domain/ilpSolver.ts`) enforcing `Allocation(item) <= AvailableStock(item)` with real-time `stockReservations` locks (Dexie v2 + PostgreSQL `reserve_stock_for_plan`).
+2. **Retrospective Shopping Engine:** Deterministic 30-60d immutable snapshot audit (`src/domain/retrospectiveShopping.ts`) identifying `Ca:P`, `Zn`, `Cu`, `EPA/DHA` deficits and `>60%` protein overexposures, outputting allergen-safe retail-pack-rounded corrective shopping lists.
+3. **Intelligent Rotation:** Deterministic 1-5 day recency penalty weights (`src/domain/rotationEngine.ts`) across ingredients and animal protein groups.
+4. **Diet Styles & Routines:** `BARF_CLASSIC`, `PREY_80_10_10` (0% plant), `MONOPROTEIN`, and custom `MealSlotRoutine` distribution (e.g., Morning=Bones, Evening=Muscle).
+5. **Granular Nutrition:** Rolling `1/7/14/30/60`-day `Ca:P` and exact marine `EPA`/`DHA` breakdowns (`epa_mg`, `dha_mg`).
+6. **Data Immutability:** Runtime Dexie hooks and PostgreSQL `BEFORE UPDATE` triggers protecting `feeding_snapshots`, `dog_profile_versions`, `recipe_versions`, and `product_composition_versions`; frozen snapshot reads across UI and PDF exports.
+7. **Expanded Health Tracking:** Symptom severity (`1-5`), medication dosage & frequency, and vaccination batch & next due date included in structured Veterinary PDF exports (`src/domain/vetReportPdf.ts`).
+8. **Community Safety Filtering:** `evaluateCommunityRecipeSafety` hides unsafe recipes by default and locks revealed recipes behind severe warnings requiring explicit risk acknowledgment before unlock/save.
+9. **Localization & GenAI Bounds:** `react-i18next` full CZ/EN parity (zero em/en-dashes, zero emojis) and strict `src/lib/i18nLanguageParser.ts` boundary ensuring LLMs are permitted ONLY for `UI_TRANSLATION` and `LANGUAGE_PARSING`, verified by static & determinism tests (`tests/domain/determinismAndGenAiBounds.test.ts`).

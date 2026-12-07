@@ -112,6 +112,6 @@ Gap analysis completed on `2026-12-07` against `barfiq_product_requirements_prom
 - [x] Fix `tests/ui/barfiqFlows.test.tsx` env isolation and add v2.2 UI integration tests; commit
 
 ### Final Verification & Documentation Gate
-- [ ] Run full verification suite (`npm test`, `npx tsc --noEmit`, `npm run lint`, `npm run build`, em/en-dash scan, PGlite SQL verification)
-- [ ] Update `SPEC.md`, `CONTINUITY.md`, `documentation/user_documentation.md`, and `documentation/technical_documentation.md`
-- [ ] Commit documentation updates and output final 9-feature verification checklist
+- [x] Run full verification suite (`npm test`, `npx tsc --noEmit`, `npm run lint`, `npm run build`, em/en-dash scan, PGlite SQL verification)
+- [x] Update `SPEC.md`, `CONTINUITY.md`, `documentation/user_documentation.md`, and `documentation/technical_documentation.md`
+- [x] Commit documentation updates and output final 9-feature verification checklist

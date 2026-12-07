@@ -1,10 +1,10 @@
 # BARFiq Technical Documentation
 
-This document provides the architectural reference, deterministic nutrition and safety specifications, offline-first persistence design, Supabase PostgreSQL schema details, and Web/PWA/Android build pipeline for BARFiq v2.0.
+This document provides the architectural reference, deterministic nutrition and safety specifications, offline-first persistence design, Supabase PostgreSQL schema details, and Web/PWA/Android build pipeline for BARFiq v2.2.
 
 ## System Architecture
 
-BARFiq is a strictly deterministic (zero generative AI) client-first application packaged for Web, Installable PWA (Workbox), and native Android via Capacitor.
+BARFiq is a strictly deterministic client-first application packaged for Web, Installable PWA (Workbox), and native Android via Capacitor. Core math, safety checks, ILP inventory allocation, rotation scoring, and retrospective auditing execute 100% deterministically with zero generative AI; optional LLM helpers (`src/lib/i18nLanguageParser.ts`) are strictly bounded to `UI_TRANSLATION` and `LANGUAGE_PARSING` only.
 
 ### Technology Stack
 
@@ -35,16 +35,19 @@ scripts/
     repositories.ts               # Offline-first repositories + consent & role enforcement
     syncEngine.ts                 # Idempotent sync queue flush + 90-day synced log pruner
   domain/
-    dogNeeds.ts                   # Deterministic FEDIAF MER, BARF gram split, micronutrient targets
-    eligibilityEngine.ts          # Recursive allergen/intolerance & CANNOT_VERIFY graph evaluator
-    nutritionEngine.ts            # Layer 1 exact micronutrient aggregator (null = unknown)
+    dogNeeds.ts                   # Deterministic FEDIAF MER, BARF Classic / PREY 80/10/10 / Monoprotein targets
+    eligibilityEngine.ts          # Recursive allergen/intolerance, CANNOT_VERIFY, & community safety gate
+    ilpSolver.ts                  # Deterministic Two-Phase Primal Simplex + Branch-and-Bound ILP stock allocator
+    rotationEngine.ts             # Deterministic 1-5 day ingredient & animal-protein variety penalty scorer
+    retrospectiveShopping.ts      # 30-60d immutable snapshot audit & retail-pack-rounded corrective shopping
+    nutritionEngine.ts            # Layer 1 exact micronutrient & rolling EPA/DHA + Ca:P engine (null = unknown)
     functionalTracker.ts          # Layer 2 bioactive frequency tracker & missing-group alerts
     recipeBatching.ts             # Recipe yield/portion math, FEFO sort, expiry/low-stock alerts
-    mealPlanner.ts                # Deterministic auto-planner, optimizer, stock-deducted shopping list
-    vetReportPdf.ts               # Deterministic jsPDF veterinary report generator
+    mealPlanner.ts                # Deterministic ILP/rotation auto-planner, custom meal slots, optimizer, shopping list
+    vetReportPdf.ts               # Deterministic jsPDF veterinary report (symptoms, med dosages, vaccinations, EPA/DHA)
   features/                       # auth, diary, planner, stock, dogs, catalog views
-  i18n/                           # cs.json, en.json, i18next bootstrap
-  lib/                            # imageCompression.ts (<=1200px), supabaseClient.ts
+  i18n/                           # cs.json, en.json, i18next bootstrap (100% key parity)
+  lib/                            # imageCompression.ts (<=1200px), supabaseClient.ts, i18nLanguageParser.ts
   types/domain.ts                 # Strict TypeScript domain contracts
   validation/schemas.ts           # Zod boundary validation schemas
 supabase/
@@ -52,6 +55,7 @@ supabase/
   migrations/
     20261202000001_barfiq_schema.sql
     20261202000002_catalog_nutrients_extension.sql
+    20261207000001_v22_delta.sql
   seed.sql
 android/                          # Synced Capacitor 7 native Android project
 ```
@@ -62,7 +66,19 @@ android/                          # Synced Capacitor 7 native Android project
 
 1. Computes Resting Energy Requirement: `RER = 70 * (weightKg ^ 0.75)`.
 2. Applies deterministic FEDIAF multipliers for life stage (`PUPPY_GROWING` scaled by breed size maturity curve, `YOUNG_ADULT`, `ADULT`, `SENIOR`, `PREGNANT_LACTATING`), neutered status, activity level (`LOW`, `NORMAL`, `HIGH`, `WORKING_SPORT`), BCS adjustment (1-9), and MCS adjustment.
-3. Outputs daily energy (`merKcal`), total raw food weight (`dailyFoodGrams`), BARF category targets (muscle meat, raw meaty bone, liver, secreting organ, plant/functional), Ca:P ratio bounds (`1.1-1.6` adult, tighter `1.15-1.5` for growing puppies), and all Layer 1 FEDIAF micronutrient targets.
+3. Outputs daily energy (`merKcal`), total raw food weight (`dailyFoodGrams`), BARF category targets (supporting `BARF_CLASSIC` 70/12/10/8, `PREY_80_10_10` 80/10/5/5 with 0% plant, and `MONOPROTEIN` single-animal-source filtering), Ca:P ratio bounds (`1.1-1.6` adult, tighter `1.15-1.5` for growing puppies), and all 35 Layer 1 FEDIAF micronutrient targets including `epa_mg` and `dha_mg`.
+
+### Inventory-Driven ILP Solver & Intelligent Rotation (`src/domain/ilpSolver.ts`, `src/domain/rotationEngine.ts`, `src/domain/mealPlanner.ts`)
+
+- **Two-Phase Primal Simplex + Branch-and-Bound ILP (`solveIntegerLinearProgram` / `solveInventoryAllocation`):** Pure TypeScript linear and integer solver with Bland's anti-cycling rule enforcing hard inventory constraints `Allocation(item) <= AvailableStock(item)` against unreserved stock (`remainingGrams - activeReservations`).
+- **Real-Time Stock Reservation Locks:** Dexie v2 `stockReservations` store and PostgreSQL `public.stock_reservations` + `reserve_stock_for_plan` (`SELECT ... FOR UPDATE`) prevent double-booking across concurrent plans and dogs (`STOCK_RESERVATION_CONFLICT`). Logging a stocked meal automatically marks matching reservation locks `CONSUMED`.
+- **1-5 Day Intelligent Rotation (`buildRotationPenalties`):** Scores recently fed ingredients (`6..1` decay) and animal protein groups (`3.5..0.6` decay) from immutable `FeedingSnapshot` history and earlier planned days to force diet variety deterministically.
+- **Custom Meal Slot Routines:** Distributes daily gram targets across user-defined `MealSlotRoutine` definitions (for example Morning = Raw Meaty Bones, Evening = Muscle Meat & Organs).
+
+### Retrospective Shopping Engine (`src/domain/retrospectiveShopping.ts`)
+
+- `auditFeedingHistory` inspects immutable `FeedingSnapshot` logs over 30-60 day windows to flag `CA_P_RATIO`, `ZINC`, `COPPER`, `EPA_DHA`, `PROTEIN`, and `FAT` deficits plus single-protein overexposures exceeding `60%` of animal protein grams.
+- `generateCorrectiveShoppingList` selects allergen-safe, non-overexposed corrective staples, subtracts unreserved suitable stock, and rounds purchase quantities up to retail pack sizes (`500 g` meat/bone, `250 g` organ/fish/oil/veg/fruit/dairy, `100 g` supplement).
 
 ### Recursive Safety Engine (`src/domain/eligibilityEngine.ts`)
 
@@ -79,18 +95,25 @@ Hard rules enforced across the engine:
 3. **Worst-Case Precedence:** `FORBIDDEN` > `CANNOT_VERIFY` > `PREFERENCE_ONLY` > `SUITABLE`.
 4. **Hard Auto-Plan Exclusion:** `canAutoPlan` is `true` only for `SUITABLE` and `PREFERENCE_ONLY`. Neither `FORBIDDEN` nor `CANNOT_VERIFY` can ever enter `generateWeeklyPlan`, `optimizeMealPlan`, or `generateShoppingListFromPlan`.
 5. **Plan Re-Evaluation:** `evaluatePlansAfterRestrictionChange` flags future `meal_plans` (`NEEDS_REVIEW`) and specific `planned_meals` whenever restrictions change, without mutating historical `feeding_snapshots`.
+6. **Community Recipe Safety Gate:** `evaluateCommunityRecipeSafety` classifies community recipes as `SAFE`, `PREFERENCE_WARN`, or `SEVERE_LOCK`; unsafe recipes are dynamically hidden by default in `CatalogAndHouseholdView` and locked behind explicit risk-acknowledgment warnings when revealed.
 
 ### Two-Layer Nutrition System
 
-- **Layer 1 (`src/domain/nutritionEngine.ts`):** Aggregates known quantitative values across 33 nutrients: energy, protein, fat, carbs, fiber, moisture, ash, Ca, P, Mg, K, Na, Fe, Zn, Cu, Mn, I, Se, Vitamins A/D/E/K/B1/B2/B3/B5/B6/B9/B12/C, taurine, and Omega 3/6. Missing values are strictly `null` (`unknown`). Each aggregated nutrient tracks `knownTotal`, `hasUnknownSources`, and `isCompletelyUnknown` so unknown measurements are never coerced into `0`.
-- **Layer 2 (`src/domain/functionalTracker.ts`):** Counts servings of 8 bioactive functional tags (`ANTIOXIDANTS`, `PROBIOTICS`, `JOINT_COLLAGEN`, `SOLUBLE_FIBER`, `INSOLUBLE_FIBER`, `PREBIOTIC_FIBER`, `DIGESTIVE_ENZYMES`, `OMEGA_MARINE`) across configurable 7/14/30-day windows and emits alerts for missing groups.
+- **Layer 1 (`src/domain/nutritionEngine.ts`):** Aggregates known quantitative values across 35 nutrients (including exact marine `epa_mg` and `dha_mg` where plant ALA is strictly `0` EPA/DHA). `evaluateRollingWindowNutrition` computes rolling `1/7/14/30/60`-day averages, `Ca:P` ratios, and `omega3Breakdown` (`epaDailyMg`, `dhaDailyMg`, `epaPlusDhaDailyMg`, `epaToDhaRatio`) strictly from frozen immutable snapshots (`snapshotToMealNutritionSummary`). Missing values remain strictly `null` (`unknown`).
+- **Layer 2 (`src/domain/functionalTracker.ts`):** Counts servings of 8 bioactive functional tags (`ANTIOXIDANTS`, `PROBIOTICS`, `JOINT_COLLAGEN`, `SOLUBLE_FIBER`, `INSOLUBLE_FIBER`, `PREBIOTIC_FIBER`, `DIGESTIVE_ENZYMES`, `OMEGA_MARINE`) across configurable rolling windows and emits alerts for missing groups.
+
+### Localization & GenAI Boundary Guard (`src/lib/i18nLanguageParser.ts`)
+
+- `assertLlmPurposeAllowed` and `runBoundedLanguageTask` enforce a hard runtime firewall allowing optional LLM adapters ONLY for `UI_TRANSLATION` and `LANGUAGE_PARSING` (with OWASP LLM05 HTML/script sanitization) while throwing `GENAI_BOUNDARY_VIOLATION` for any nutrition/planning task.
+- `tests/domain/determinismAndGenAiBounds.test.ts` statically scans `src/domain/*.ts` to guarantee zero LLM SDK imports, zero `fetch`/`XMLHttpRequest`, and zero `Math.random`, and verifies bitwise-identical outputs across repeated ILP plans and retrospective audits.
 
 ## Offline-First Persistence and Cloud Sync
 
 ### Dexie.js 4 Vault and Idempotency (`src/db/`)
 
 - `BarfiqRepository` blocks dog, plan, stock, and feeding mutations until `user_legal_consents` contains an acceptance matching `LEGAL_CONSENT_VERSION = '2026-10-v2.0'`.
-- `logFeedingEvent` executes inside a single Dexie read-write transaction that writes `feeding_events`, an immutable `feeding_snapshots` record, a `stock_transactions` entry keyed by unique `idempotencyKey`, decrements `stock_lots`, and enqueues a `syncQueue` item. Replaying the same `clientOperationId` returns the existing record with zero duplicate stock deductions.
+- Dexie `version(2)` adds `stockReservations` (`&id, &lockToken, householdId, stockLotId, mealPlanId, dogId, status`) and runtime `'updating'` immutability hooks (`IMMUTABLE_ENTITY`) on `feedingSnapshots`, `dogProfileVersions`, `recipeVersions`, and `productCompositionVersions` (permitting only `syncStatus` updates).
+- `logFeedingEvent` executes inside a single Dexie read-write transaction that writes `feeding_events`, an immutable `feeding_snapshots` record (freezing `caToPRatio`, `proteinGramsByGroup`, and `entityVersionRefs`), a `stock_transactions` entry keyed by unique `idempotencyKey`, decrements `stock_lots`, consumes matching `stockReservations`, and enqueues a `syncQueue` item. Replaying the same `clientOperationId` returns the existing record with zero duplicate stock deductions.
 - `pruneHistoricalLocalCache` removes local `SYNCED` `feeding_events`, `feeding_snapshots`, `weight_records`, and `health_events` older than 90 days while preserving all `PENDING_UPLOAD` entries, active dogs, and current stock.
 
 ### Client-Side Image Compression (`src/lib/imageCompression.ts`)
@@ -102,10 +125,10 @@ Before any avatar, product label photo, or veterinary attachment is saved locall
 - Defines 30+ normalized tables covering legal consents, households, role memberships (`OWNER`, `ADMIN`, `MEMBER`), dogs, profile versions, restrictions, USDA ingredients, commercial catalog items, composition versions, community verifications, composition reports, recipes, meal plans, feeding events, immutable feeding snapshots, storage locations, stock lots, idempotent stock transactions, shopping lists, health records, and sync checkpoints.
 - Row Level Security (`ENABLE ROW LEVEL SECURITY`) is enabled on every public table with `(select auth.uid())` InitPlan policies and `TO authenticated` grants.
 - Database triggers enforce:
-  - Immutability of `feeding_snapshots` (`UPDATE`/`DELETE` raise exceptions).
+  - Immutability of `feeding_snapshots` (`UPDATE`/`DELETE` raise exceptions) and versioned entity rows in `dog_profile_versions`, `recipe_versions`, and `product_composition_versions` (`prevent_immutable_version_mutation` in `20261207000001_v22_delta.sql`).
   - Community verification workflow: rejects self-confirmations and automatically promotes `catalog_items.verification_status` from `PENDING_REVIEW` to `VERIFIED` at `>= 3` independent confirmations (or immediately on admin approval).
-- RPC `apply_idempotent_stock_deduction` enforces server-side idempotency on `stock_transactions.idempotency_key`.
-- Verified end-to-end against real PostgreSQL 17 WASM via `@electric-sql/pglite` in `tests/db/postgresSchema.test.ts`.
+- RPCs `apply_idempotent_stock_deduction`, `reserve_stock_for_plan` (using `SELECT ... FOR UPDATE`), and `release_plan_reservations` enforce server-side idempotency and real-time reservation lock integrity.
+- Verified end-to-end against real PostgreSQL 17 WASM via `@electric-sql/pglite` in `tests/db/postgresSchema.test.ts` (including `20261207000001_v22_delta.sql` ready for live Supabase deployment on `zsqaekkbzlofsrlteoav`).
 
 > **Note:** The live `BARFiq` Supabase project (`https://zsqaekkbzlofsrlteoav.supabase.co`, ref `zsqaekkbzlofsrlteoav`, organization `xmbtasqlcfoxgjhsduvc`, region `eu-west-1`, PostgreSQL 17.12) is provisioned and connected via the `supabase_mcp` server. All migrations (`barfiq_initial_schema`, `barfiq_security_and_fk_indexes`, `catalog_nutrients_extension`) and full idempotent seeds (`supabase/seed.sql`, generated by `scripts/generate-catalog-seed.ts`) are applied and verified: 34 public tables with RLS enabled, `barfiq-media` storage bucket, 17 allergen groups, 37 breeds, 33 nutrients, 66 FEDIAF reference rules, 8 functional tags, 78 bilingual raw BARF staples (1,817 verified USDA nutrient rows; unmeasured values kept `null`), and 69 commercial catalog items (66 imported from `seznam_barf_potravin_pro_import_do_barfiq.md`; 62 flagged `is_unverifiable = true`). Local development reads the URL and modern publishable key from gitignored `.env.local`.
 
@@ -158,3 +181,4 @@ Apply `supabase/migrations/20261202000001_barfiq_schema.sql` and `supabase/seed.
 | 1.0.0 | 2026-12-02 | Vojtech Sildberger | Initial technical architecture, deterministic engines, RLS schema, and Capacitor build documentation |
 | 1.0.1 | 2026-12-02 | Vojtech Sildberger | Applied and verified BARFiq schema migrations, FK indexes, and reference seeds on live Supabase project `zsqaekkbzlofsrlteoav` |
 | 1.1.0 | 2026-12-03 | Vojtech Sildberger | Extended BARF catalog schema (`20261202000002_catalog_nutrients_extension.sql`), added 33-nutrient/8-tag dictionary, seeded 78 raw staples + 69 commercial items (62 unverifiable) idempotently on live Supabase and Dexie |
+| 1.2.0 | 2026-12-07 | Vojtech Sildberger | Documented BARFiq v2.2 Delta architecture: deterministic Simplex/B&B ILP solver (`ilpSolver.ts`), Dexie v2 + SQL `stock_reservations` locks, 30-60d retrospective shopping engine, 1-5d rotation engine, PREY 80/10/10 & Monoprotein & custom meal slots, granular EPA/DHA + Ca:P rolling balance, strict entity versioning triggers, expanded health/vet PDF export, community safety locking, and GenAI boundary guard (`i18nLanguageParser.ts`) |
