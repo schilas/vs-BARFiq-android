@@ -21,7 +21,6 @@ import { computeAvailableStockGrams, solveInventoryAllocation } from './ilpSolve
 import { sortLotsFefo } from './recipeBatching';
 import {
   buildRotationPenalties,
-  rankCandidatesByRotation,
   scoreIngredientRotationPenalty,
   type RotationPenaltyTable,
 } from './rotationEngine';
@@ -32,7 +31,6 @@ export interface GenerateWeeklyPlanParams {
   restrictions: DogRestriction[];
   stockLots: StockLot[];
   activeReservations?: StockReservation[];
-  strictInventoryOnly?: boolean;
   recentSnapshots?: FeedingSnapshot[];
   ctx: EligibilityCatalogContext;
   startDate: string; // YYYY-MM-DD
@@ -50,6 +48,7 @@ export interface GeneratedWeeklyPlanResult {
   plan: MealPlan;
   meals: PlannedMeal[];
   reservedAllocations: PlannedStockAllocation[];
+  stockShortfallGrams: number;
 }
 
 function addDaysIso(startDateIso: string, offsetDays: number): string {
@@ -73,159 +72,21 @@ function matchesMonoproteinRule(
   return ing.allergenGroups.includes(monoproteinSource);
 }
 
-// We filter the pantry down to verified, non-forbidden choices, ranking preferred foods ahead of soft dislikes.
-function getSafeIngredientsByCategory(
-  category: IngredientCategory,
+// We gather only safe, unexpired, unreserved home packs belonging to this household so no outside or locked food slips in.
+function buildEligibleStockPool(
+  dog: Dog,
+  stockLots: StockLot[],
+  activeReservations: StockReservation[],
   restrictions: DogRestriction[],
   ctx: EligibilityCatalogContext,
-  monoproteinSource?: AllergenGroupKey | null,
-): Ingredient[] {
-  const all = Object.values(ctx.ingredientsById)
-    .filter((ing) => ing.category === category && matchesMonoproteinRule(ing, monoproteinSource))
-    .sort((a, b) => a.id.localeCompare(b.id));
-
-  const suitable: Ingredient[] = [];
-  const preferenceOnly: Ingredient[] = [];
-
-  for (const ing of all) {
-    const verdict = checkEligibility('INGREDIENT', ing.id, restrictions, ctx);
-    // Hard safety wall: FORBIDDEN and CANNOT_VERIFY never enter any auto-plan candidate pool.
-    if (verdict.status === 'SUITABLE') {
-      suitable.push(ing);
-    } else if (verdict.status === 'PREFERENCE_ONLY') {
-      preferenceOnly.push(ing);
-    }
-  }
-
-  return [...suitable, ...preferenceOnly];
-}
-
-// We allocate unreserved household stock via our deterministic ILP solver (Allocation <= AvailableStock),
-// and only fall back to catalog picks when inventory-only mode is disabled and stock runs short.
-function pickItemWithStockPreference(
-  category: IngredientCategory,
-  neededGrams: number,
-  dayIndex: number,
-  virtualStockGrams: Map<string, number>,
-  safeLotsFefo: StockLot[],
-  restrictions: DogRestriction[],
-  ctx: EligibilityCatalogContext,
-  monoproteinSource?: AllergenGroupKey | null,
-  rotationTable?: RotationPenaltyTable,
-  strictInventoryOnly?: boolean,
-  referenceDateIso?: string,
-): { refKind: 'INGREDIENT' | 'STOCK_LOT'; refId: string; label: string; grams: number } | null {
-  const safeGrams = Math.max(1, Math.round(neededGrams));
-
-  // Build ILP candidates strictly from unreserved matching household stock.
-  const matchingLots = safeLotsFefo.filter((lot) => {
-    const available = virtualStockGrams.get(lot.id) ?? 0;
-    if (available < 5 || lot.refKind !== 'INGREDIENT') {
-      return false;
-    }
-    const ing = ctx.ingredientsById[lot.refId];
-    return Boolean(ing && ing.category === category && matchesMonoproteinRule(ing, monoproteinSource));
-  });
-
-  if (matchingLots.length > 0) {
-    const refMs = Date.parse(`${(referenceDateIso ?? '2026-12-07').slice(0, 10)}T00:00:00Z`);
-    const ilpSolution = solveInventoryAllocation({
-      targetGrams: safeGrams,
-      stepGrams: 5,
-      candidates: matchingLots.map((lot) => {
-        const available = virtualStockGrams.get(lot.id) ?? 0;
-        const expMs = Date.parse(lot.expiresAt);
-        const daysUntilExpiry = Number.isFinite(expMs)
-          ? Math.max(0, Math.round((expMs - refMs) / (24 * 60 * 60 * 1000)))
-          : 30;
-        const fefoUrgencyBonus = Math.max(0, 15 - Math.min(15, daysUntilExpiry));
-        const ing = ctx.ingredientsById[lot.refId];
-        const rotationPenalty =
-          rotationTable && ing ? scoreIngredientRotationPenalty(ing, rotationTable) : 0;
-
-        return {
-          lotId: lot.id,
-          availableGrams: available,
-          fefoUrgencyBonus,
-          rotationPenalty,
-        };
-      }),
-    });
-
-    if (ilpSolution.allocations.length > 0) {
-      const topAlloc = ilpSolution.allocations[0];
-      const lot = matchingLots.find((l) => l.id === topAlloc.lotId)!;
-      const available = virtualStockGrams.get(lot.id) ?? 0;
-      const clampedTake = Math.min(topAlloc.allocatedGrams, available);
-      if (clampedTake > 0) {
-        virtualStockGrams.set(lot.id, Math.max(0, Math.round((available - clampedTake) * 10) / 10));
-        return {
-          refKind: 'STOCK_LOT',
-          refId: lot.id,
-          label: lot.label,
-          grams: clampedTake,
-        };
-      }
-    }
-  }
-
-  if (strictInventoryOnly) {
-    return null;
-  }
-
-  // Otherwise choose the least-recently-fed safe raw ingredient using deterministic 1-5 day rotation penalties.
-  const candidates = getSafeIngredientsByCategory(category, restrictions, ctx, monoproteinSource);
-  if (candidates.length === 0) {
-    return null;
-  }
-  const ordered = rotationTable ? rankCandidatesByRotation(candidates, rotationTable) : candidates;
-  const chosen = rotationTable ? ordered[0] : ordered[dayIndex % ordered.length];
-  return {
-    refKind: 'INGREDIENT',
-    refId: chosen.id,
-    label: chosen.nameCs,
-    grams: safeGrams,
-  };
-}
-
-// We build default daily feeding slots when the owner has not defined custom meal-slot routines.
-function resolveMealSlotRoutines(dog: Dog, mealsPerDay: number): MealSlotRoutine[] | null {
-  if (dog.mealSlotRoutines && dog.mealSlotRoutines.length > 0) {
-    return [...dog.mealSlotRoutines].sort((a, b) => a.slotNumber - b.slotNumber);
-  }
-  if (mealsPerDay <= 0) {
-    return null;
-  }
-  return null;
-}
-
-// We build a complete multi-day BARF schedule that respects stock expiry, allergies, and both nutrient layers.
-export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedWeeklyPlanResult {
-  const {
-    dog,
-    targets,
-    restrictions,
-    stockLots,
-    activeReservations = [],
-    strictInventoryOnly = false,
-    recentSnapshots = [],
-    ctx,
-    startDate,
-    days,
-    planId,
-  } = params;
-  const safeDays = Math.max(1, Math.min(30, days));
-  const customRoutines = resolveMealSlotRoutines(dog, dog.mealsPerDay || 2);
-  const mealsPerDay = customRoutines
-    ? customRoutines.length
-    : Math.max(1, Math.min(4, dog.mealsPerDay || 2));
-  const dietStyle = dog.dietStyle ?? 'BARF_CLASSIC';
-  const isPreyMode = dietStyle === 'PREY_80_10_10';
-  const monoproteinSource = dietStyle === 'MONOPROTEIN' ? dog.monoproteinSource ?? null : null;
-
-  // Pre-filter household stock through the hard safety gate and compute strict AvailableStock = remaining - activeReservations.
+  startDate: string,
+  monoproteinSource: AllergenGroupKey | null,
+): { safeLotsFefo: StockLot[]; virtualStockGrams: Map<string, number> } {
   const virtualStockGrams = new Map<string, number>();
   const safeLotsFefo = sortLotsFefo(stockLots).filter((lot) => {
+    if (lot.householdId !== dog.householdId) {
+      return false;
+    }
     const available = computeAvailableStockGrams(lot, activeReservations);
     if (available <= 0) {
       return false;
@@ -247,27 +108,144 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
     return true;
   });
 
-  // Gather safe functional toppers so Layer 2 bioactives (antioxidants, probiotics, fiber) rotate every week.
-  const safeFruits = isPreyMode
-    ? []
-    : getSafeIngredientsByCategory('FRUIT', restrictions, ctx, monoproteinSource);
-  const safeVeggies = isPreyMode
-    ? []
-    : getSafeIngredientsByCategory('VEGETABLE', restrictions, ctx, monoproteinSource);
-  const safeDairy = isPreyMode
-    ? []
-    : getSafeIngredientsByCategory('DAIRY_FERMENTED', restrictions, ctx, monoproteinSource);
-  const safeFish = getSafeIngredientsByCategory('OILY_FISH', restrictions, ctx, monoproteinSource);
-  const safeSupplements = getSafeIngredientsByCategory(
-    'SUPPLEMENT',
+  return { safeLotsFefo, virtualStockGrams };
+}
+
+// We draw portions strictly from unreserved home stock via deterministic ILP math and never invent unstocked catalog food.
+function pickStockItemsForCategory(
+  category: IngredientCategory,
+  neededGrams: number,
+  virtualStockGrams: Map<string, number>,
+  safeLotsFefo: StockLot[],
+  ctx: EligibilityCatalogContext,
+  monoproteinSource?: AllergenGroupKey | null,
+  rotationTable?: RotationPenaltyTable,
+  referenceDateIso?: string,
+  requiredIngredientId?: string,
+): Array<{ refKind: 'STOCK_LOT'; refId: string; label: string; grams: number }> {
+  const safeGrams = Math.max(1, Math.round(neededGrams));
+  const stepGrams = safeGrams < 5 ? 1 : 5;
+
+  // Pick only unreserved matching packs from the household pantry or freezer.
+  const matchingLots = safeLotsFefo.filter((lot) => {
+    const available = virtualStockGrams.get(lot.id) ?? 0;
+    if (available < stepGrams || lot.refKind !== 'INGREDIENT') {
+      return false;
+    }
+    if (requiredIngredientId && lot.refId !== requiredIngredientId) {
+      return false;
+    }
+    const ing = ctx.ingredientsById[lot.refId];
+    return Boolean(ing && ing.category === category && matchesMonoproteinRule(ing, monoproteinSource));
+  });
+
+  if (matchingLots.length === 0) {
+    return [];
+  }
+
+  const refMs = Date.parse(`${(referenceDateIso ?? '2026-12-07').slice(0, 10)}T00:00:00Z`);
+  const ilpSolution = solveInventoryAllocation({
+    targetGrams: safeGrams,
+    stepGrams,
+    candidates: matchingLots.map((lot) => {
+      const available = virtualStockGrams.get(lot.id) ?? 0;
+      const expMs = Date.parse(lot.expiresAt);
+      const daysUntilExpiry = Number.isFinite(expMs)
+        ? Math.max(0, Math.round((expMs - refMs) / (24 * 60 * 60 * 1000)))
+        : 30;
+      const fefoUrgencyBonus = Math.max(0, 15 - Math.min(15, daysUntilExpiry));
+      const ing = ctx.ingredientsById[lot.refId];
+      const rotationPenalty =
+        rotationTable && ing ? scoreIngredientRotationPenalty(ing, rotationTable) : 0;
+
+      return {
+        lotId: lot.id,
+        availableGrams: available,
+        fefoUrgencyBonus,
+        rotationPenalty,
+      };
+    }),
+  });
+
+  const picked: Array<{ refKind: 'STOCK_LOT'; refId: string; label: string; grams: number }> = [];
+  for (const alloc of ilpSolution.allocations) {
+    const lot = matchingLots.find((l) => l.id === alloc.lotId);
+    if (!lot) {
+      continue;
+    }
+    const available = virtualStockGrams.get(lot.id) ?? 0;
+    const clampedTake = Math.min(alloc.allocatedGrams, available);
+    if (clampedTake > 0) {
+      virtualStockGrams.set(lot.id, Math.max(0, Math.round((available - clampedTake) * 10) / 10));
+      picked.push({
+        refKind: 'STOCK_LOT',
+        refId: lot.id,
+        label: lot.label,
+        grams: clampedTake,
+      });
+    }
+  }
+
+  return picked;
+}
+
+// We build default daily feeding slots when the owner has not defined custom meal-slot routines.
+function resolveMealSlotRoutines(dog: Dog, mealsPerDay: number): MealSlotRoutine[] | null {
+  if (dog.mealSlotRoutines && dog.mealSlotRoutines.length > 0) {
+    return [...dog.mealSlotRoutines].sort((a, b) => a.slotNumber - b.slotNumber);
+  }
+  if (mealsPerDay <= 0) {
+    return null;
+  }
+  return null;
+}
+
+// We build a complete multi-day BARF schedule strictly from unreserved household stock, honoring expiry, allergies, and diet style.
+export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedWeeklyPlanResult {
+  const {
+    dog,
+    targets,
+    restrictions,
+    stockLots,
+    activeReservations = [],
+    recentSnapshots = [],
+    ctx,
+    startDate,
+    days,
+    planId,
+  } = params;
+  const safeDays = Math.max(1, Math.min(30, days));
+  const customRoutines = resolveMealSlotRoutines(dog, dog.mealsPerDay || 2);
+  const mealsPerDay = customRoutines
+    ? customRoutines.length
+    : Math.max(1, Math.min(4, dog.mealsPerDay || 2));
+  const dietStyle = dog.dietStyle ?? 'BARF_CLASSIC';
+  const isPreyMode = dietStyle === 'PREY_80_10_10';
+  const monoproteinSource = dietStyle === 'MONOPROTEIN' ? dog.monoproteinSource ?? null : null;
+
+  // Pre-filter household stock through the hard safety gate and compute strict AvailableStock = remaining - activeReservations.
+  const { safeLotsFefo, virtualStockGrams } = buildEligibleStockPool(
+    dog,
+    stockLots,
+    activeReservations,
     restrictions,
     ctx,
+    startDate,
     monoproteinSource,
   );
-  const safeKelp =
-    isPreyMode ? null : safeSupplements.find((s) => s.id === 'ing-kelp-powder') ?? null;
+
+  // Check if at least one unreserved home pack exists for a given food group so we do not shrink other portions needlessly.
+  const hasStockedCategory = (category: IngredientCategory): boolean =>
+    safeLotsFefo.some((lot) => {
+      if (lot.refKind !== 'INGREDIENT' || (virtualStockGrams.get(lot.id) ?? 0) < 1) {
+        return false;
+      }
+      const ing = ctx.ingredientsById[lot.refId];
+      return Boolean(ing && ing.category === category && matchesMonoproteinRule(ing, monoproteinSource));
+    });
 
   const meals: PlannedMeal[] = [];
+  let totalTargetGrams = 0;
 
   for (let dayIdx = 0; dayIdx < safeDays; dayIdx += 1) {
     const plannedDate = addDaysIso(startDate, dayIdx);
@@ -296,59 +274,58 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
         let itemCounter = 0;
         const allowed = new Set<IngredientCategory>(routine.allowedCategories);
 
-        const pushSafe = (
-          picked: { refKind: 'INGREDIENT' | 'STOCK_LOT'; refId: string; label: string; grams: number } | null,
+        const pushSafeAll = (
+          picks: Array<{ refKind: 'STOCK_LOT'; refId: string; label: string; grams: number }>,
         ) => {
-          if (!picked || picked.grams <= 0) {
-            return;
+          for (const picked of picks) {
+            if (picked.grams <= 0) {
+              continue;
+            }
+            const verdict = checkEligibility(picked.refKind, picked.refId, restrictions, ctx);
+            if (!verdict.canAutoPlan) {
+              continue;
+            }
+            itemCounter += 1;
+            items.push({
+              id: `${planId}-d${dayIdx}-s${routine.slotNumber}-i${itemCounter}`,
+              refKind: picked.refKind,
+              refId: picked.refId,
+              label: picked.label,
+              grams: picked.grams,
+              eligibilityAtPlanTime: verdict.status,
+            });
           }
-          const verdict = checkEligibility(picked.refKind, picked.refId, restrictions, ctx);
-          if (!verdict.canAutoPlan) {
-            return;
-          }
-          itemCounter += 1;
-          items.push({
-            id: `${planId}-d${dayIdx}-s${routine.slotNumber}-i${itemCounter}`,
-            refKind: picked.refKind,
-            refId: picked.refId,
-            label: picked.label,
-            grams: picked.grams,
-            eligibilityAtPlanTime: verdict.status,
-          });
         };
 
         if (allowed.has('MUSCLE_MEAT') && targets.barfBreakdownGrams.muscleMeat > 0) {
           const grams = Math.max(10, Math.round(targets.barfBreakdownGrams.muscleMeat / muscleSlots));
-          pushSafe(
-            pickItemWithStockPreference(
+          totalTargetGrams += grams;
+          pushSafeAll(
+            pickStockItemsForCategory(
               'MUSCLE_MEAT',
               grams,
-              dayIdx + routine.slotNumber - 1,
               virtualStockGrams,
               safeLotsFefo,
-              restrictions,
               ctx,
               monoproteinSource,
               dayRotationTable,
-              strictInventoryOnly,
               plannedDate,
             ),
           );
         }
 
-        if (allowed.has('OILY_FISH') && safeFish.length > 0) {
-          pushSafe(
-            pickItemWithStockPreference(
+        if (allowed.has('OILY_FISH') && hasStockedCategory('OILY_FISH')) {
+          const grams = Math.max(15, Math.round(targets.barfBreakdownGrams.muscleMeat * 0.2));
+          totalTargetGrams += grams;
+          pushSafeAll(
+            pickStockItemsForCategory(
               'OILY_FISH',
-              Math.max(15, Math.round(targets.barfBreakdownGrams.muscleMeat * 0.2)),
-              dayIdx,
+              grams,
               virtualStockGrams,
               safeLotsFefo,
-              restrictions,
               ctx,
               monoproteinSource,
               dayRotationTable,
-              strictInventoryOnly,
               plannedDate,
             ),
           );
@@ -356,48 +333,53 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
 
         if (allowed.has('RAW_MEATY_BONE') && targets.barfBreakdownGrams.rawMeatyBone > 0) {
           const grams = Math.max(5, Math.round(targets.barfBreakdownGrams.rawMeatyBone / boneSlots));
-          const pickedBone = pickItemWithStockPreference(
+          totalTargetGrams += grams;
+          const pickedBones = pickStockItemsForCategory(
             'RAW_MEATY_BONE',
             grams,
-            dayIdx,
             virtualStockGrams,
             safeLotsFefo,
-            restrictions,
             ctx,
             monoproteinSource,
             dayRotationTable,
-            strictInventoryOnly,
             plannedDate,
           );
-          if (pickedBone) {
-            pushSafe(pickedBone);
+          if (pickedBones.length > 0) {
+            pushSafeAll(pickedBones);
           } else {
-            const eggshell = safeSupplements.find((s) => s.id === 'ing-eggshell-powder');
-            if (eggshell) {
-              pushSafe({
-                refKind: 'INGREDIENT',
-                refId: eggshell.id,
-                label: eggshell.nameCs,
-                grams: Math.max(1, Math.round(targets.nutrients.ca_g.recommended! / 0.38 / boneSlots)),
-              });
-            }
+            // Only use eggshell calcium if the household actually has an unreserved eggshell pack in stock.
+            const eggshellGrams = Math.max(
+              1,
+              Math.round((targets.nutrients.ca_g.recommended ?? 1) / 0.38 / boneSlots),
+            );
+            pushSafeAll(
+              pickStockItemsForCategory(
+                'SUPPLEMENT',
+                eggshellGrams,
+                virtualStockGrams,
+                safeLotsFefo,
+                ctx,
+                monoproteinSource,
+                dayRotationTable,
+                plannedDate,
+                'ing-eggshell-powder',
+              ),
+            );
           }
         }
 
         if (allowed.has('LIVER') && targets.barfBreakdownGrams.liver > 0) {
           const grams = Math.max(2, Math.round(targets.barfBreakdownGrams.liver / liverSlots));
-          pushSafe(
-            pickItemWithStockPreference(
+          totalTargetGrams += grams;
+          pushSafeAll(
+            pickStockItemsForCategory(
               'LIVER',
               grams,
-              dayIdx,
               virtualStockGrams,
               safeLotsFefo,
-              restrictions,
               ctx,
               monoproteinSource,
               dayRotationTable,
-              strictInventoryOnly,
               plannedDate,
             ),
           );
@@ -405,18 +387,16 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
 
         if (allowed.has('SECRETING_ORGAN') && targets.barfBreakdownGrams.secretingOrgan > 0) {
           const grams = Math.max(2, Math.round(targets.barfBreakdownGrams.secretingOrgan / organSlots));
-          pushSafe(
-            pickItemWithStockPreference(
+          totalTargetGrams += grams;
+          pushSafeAll(
+            pickStockItemsForCategory(
               'SECRETING_ORGAN',
               grams,
-              dayIdx,
               virtualStockGrams,
               safeLotsFefo,
-              restrictions,
               ctx,
               monoproteinSource,
               dayRotationTable,
-              strictInventoryOnly,
               plannedDate,
             ),
           );
@@ -427,23 +407,50 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
             5,
             Math.round(targets.barfBreakdownGrams.plantAndFunctional / plantSlots),
           );
-          if (allowed.has('VEGETABLE') && safeVeggies.length > 0) {
-            const veg = safeVeggies[dayIdx % safeVeggies.length];
-            pushSafe({ refKind: 'INGREDIENT', refId: veg.id, label: veg.nameCs, grams: plantGrams });
-          } else if (allowed.has('FRUIT') && safeFruits.length > 0) {
-            const fruit = safeFruits[dayIdx % safeFruits.length];
-            pushSafe({
-              refKind: 'INGREDIENT',
-              refId: fruit.id,
-              label: fruit.nameCs,
-              grams: plantGrams,
-            });
+          if (allowed.has('VEGETABLE')) {
+            totalTargetGrams += plantGrams;
+            pushSafeAll(
+              pickStockItemsForCategory(
+                'VEGETABLE',
+                plantGrams,
+                virtualStockGrams,
+                safeLotsFefo,
+                ctx,
+                monoproteinSource,
+                dayRotationTable,
+                plannedDate,
+              ),
+            );
+          } else if (allowed.has('FRUIT')) {
+            totalTargetGrams += plantGrams;
+            pushSafeAll(
+              pickStockItemsForCategory(
+                'FRUIT',
+                plantGrams,
+                virtualStockGrams,
+                safeLotsFefo,
+                ctx,
+                monoproteinSource,
+                dayRotationTable,
+                plannedDate,
+              ),
+            );
           }
         }
 
-        if (!isPreyMode && allowed.has('DAIRY_FERMENTED') && safeDairy.length > 0 && dayIdx % 2 === 0) {
-          const dairy = safeDairy[dayIdx % safeDairy.length];
-          pushSafe({ refKind: 'INGREDIENT', refId: dairy.id, label: dairy.nameCs, grams: 25 });
+        if (!isPreyMode && allowed.has('DAIRY_FERMENTED') && dayIdx % 2 === 0) {
+          pushSafeAll(
+            pickStockItemsForCategory(
+              'DAIRY_FERMENTED',
+              25,
+              virtualStockGrams,
+              safeLotsFefo,
+              ctx,
+              monoproteinSource,
+              dayRotationTable,
+              plannedDate,
+            ),
+          );
         }
 
         meals.push({
@@ -461,196 +468,231 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
       continue;
     }
 
-    // Split daily BARF grams cleanly across each feeding slot.
-    const slotMuscle = Math.max(10, Math.round(targets.barfBreakdownGrams.muscleMeat / mealsPerDay));
-    const slotBone = Math.max(5, Math.round(targets.barfBreakdownGrams.rawMeatyBone / mealsPerDay));
-    const slotLiver = Math.max(2, Math.round(targets.barfBreakdownGrams.liver / mealsPerDay));
-    const slotOrgan = Math.max(2, Math.round(targets.barfBreakdownGrams.secretingOrgan / mealsPerDay));
-    const slotPlant = isPreyMode
-      ? 0
-      : Math.max(5, Math.round(targets.barfBreakdownGrams.plantAndFunctional / mealsPerDay));
+    // Split daily BARF grams cleanly across each feeding slot while respecting explicit 0% custom macros.
+    const slotMuscle =
+      targets.barfBreakdownGrams.muscleMeat > 0
+        ? Math.max(10, Math.round(targets.barfBreakdownGrams.muscleMeat / mealsPerDay))
+        : 0;
+    const slotBone =
+      targets.barfBreakdownGrams.rawMeatyBone > 0
+        ? Math.max(5, Math.round(targets.barfBreakdownGrams.rawMeatyBone / mealsPerDay))
+        : 0;
+    const slotLiver =
+      targets.barfBreakdownGrams.liver > 0
+        ? Math.max(2, Math.round(targets.barfBreakdownGrams.liver / mealsPerDay))
+        : 0;
+    const slotOrgan =
+      targets.barfBreakdownGrams.secretingOrgan > 0
+        ? Math.max(2, Math.round(targets.barfBreakdownGrams.secretingOrgan / mealsPerDay))
+        : 0;
+    const slotPlant =
+      !isPreyMode && targets.barfBreakdownGrams.plantAndFunctional > 0
+        ? Math.max(5, Math.round(targets.barfBreakdownGrams.plantAndFunctional / mealsPerDay))
+        : 0;
 
     for (let slot = 1; slot <= mealsPerDay; slot += 1) {
       const items: PlannedMealItem[] = [];
       let itemCounter = 0;
 
-      const pushSafe = (
-        picked: { refKind: 'INGREDIENT' | 'STOCK_LOT'; refId: string; label: string; grams: number } | null,
+      const pushSafeAll = (
+        picks: Array<{ refKind: 'STOCK_LOT'; refId: string; label: string; grams: number }>,
       ) => {
-        if (!picked || picked.grams <= 0) {
-          return;
+        for (const picked of picks) {
+          if (picked.grams <= 0) {
+            continue;
+          }
+          const verdict = checkEligibility(picked.refKind, picked.refId, restrictions, ctx);
+          // Final double-lock check guarantees zero FORBIDDEN or CANNOT_VERIFY leaks.
+          if (!verdict.canAutoPlan) {
+            continue;
+          }
+          itemCounter += 1;
+          items.push({
+            id: `${planId}-d${dayIdx}-s${slot}-i${itemCounter}`,
+            refKind: picked.refKind,
+            refId: picked.refId,
+            label: picked.label,
+            grams: picked.grams,
+            eligibilityAtPlanTime: verdict.status,
+          });
         }
-        const verdict = checkEligibility(picked.refKind, picked.refId, restrictions, ctx);
-        // Final double-lock check guarantees zero FORBIDDEN or CANNOT_VERIFY leaks.
-        if (!verdict.canAutoPlan) {
-          return;
-        }
-        itemCounter += 1;
-        items.push({
-          id: `${planId}-d${dayIdx}-s${slot}-i${itemCounter}`,
-          refKind: picked.refKind,
-          refId: picked.refId,
-          label: picked.label,
-          grams: picked.grams,
-          eligibilityAtPlanTime: verdict.status,
-        });
       };
 
-      // Rotate oily fish onto evening slot every second day to cover Omega-3 and Vitamin D cleanly.
-      const isFishMeal =
-        safeFish.length > 0 && !monoproteinSource && dayIdx % 2 === 1 && slot === mealsPerDay;
-      if (isFishMeal) {
-        const fishGrams = Math.max(15, Math.round(slotMuscle * 0.35));
-        const meatGrams = Math.max(10, slotMuscle - fishGrams);
-        pushSafe(
-          pickItemWithStockPreference(
-            'MUSCLE_MEAT',
-            meatGrams,
-            dayIdx,
-            virtualStockGrams,
-            safeLotsFefo,
-            restrictions,
-            ctx,
-            monoproteinSource,
-            dayRotationTable,
-            strictInventoryOnly,
-            plannedDate,
-          ),
-        );
-        pushSafe(
-          pickItemWithStockPreference(
-            'OILY_FISH',
-            fishGrams,
-            dayIdx,
-            virtualStockGrams,
-            safeLotsFefo,
-            restrictions,
-            ctx,
-            monoproteinSource,
-            dayRotationTable,
-            strictInventoryOnly,
-            plannedDate,
-          ),
-        );
-      } else {
-        pushSafe(
-          pickItemWithStockPreference(
-            'MUSCLE_MEAT',
-            slotMuscle,
-            dayIdx + slot - 1,
-            virtualStockGrams,
-            safeLotsFefo,
-            restrictions,
-            ctx,
-            monoproteinSource,
-            dayRotationTable,
-            strictInventoryOnly,
-            plannedDate,
-          ),
-        );
+      // Rotate stocked oily fish onto evening slot every second day to cover Omega-3 and Vitamin D cleanly.
+      if (slotMuscle > 0) {
+        const isFishMeal =
+          hasStockedCategory('OILY_FISH') && !monoproteinSource && dayIdx % 2 === 1 && slot === mealsPerDay;
+        totalTargetGrams += slotMuscle;
+        if (isFishMeal) {
+          const fishGrams = Math.max(15, Math.round(slotMuscle * 0.35));
+          const meatGrams = Math.max(10, slotMuscle - fishGrams);
+          pushSafeAll(
+            pickStockItemsForCategory(
+              'MUSCLE_MEAT',
+              meatGrams,
+              virtualStockGrams,
+              safeLotsFefo,
+              ctx,
+              monoproteinSource,
+              dayRotationTable,
+              plannedDate,
+            ),
+          );
+          pushSafeAll(
+            pickStockItemsForCategory(
+              'OILY_FISH',
+              fishGrams,
+              virtualStockGrams,
+              safeLotsFefo,
+              ctx,
+              monoproteinSource,
+              dayRotationTable,
+              plannedDate,
+            ),
+          );
+        } else {
+          pushSafeAll(
+            pickStockItemsForCategory(
+              'MUSCLE_MEAT',
+              slotMuscle,
+              virtualStockGrams,
+              safeLotsFefo,
+              ctx,
+              monoproteinSource,
+              dayRotationTable,
+              plannedDate,
+            ),
+          );
+        }
       }
 
-      // Add raw meaty bone (or safe eggshell calcium fallback if all RMBs are restricted).
-      const pickedBone = pickItemWithStockPreference(
-        'RAW_MEATY_BONE',
-        slotBone,
-        dayIdx,
-        virtualStockGrams,
-        safeLotsFefo,
-        restrictions,
-        ctx,
-        monoproteinSource,
-        dayRotationTable,
-        strictInventoryOnly,
-        plannedDate,
-      );
-      if (pickedBone) {
-        pushSafe(pickedBone);
-      } else if (!strictInventoryOnly) {
-        const eggshell = safeSupplements.find((s) => s.id === 'ing-eggshell-powder');
-        if (eggshell) {
-          pushSafe({
-            refKind: 'INGREDIENT',
-            refId: eggshell.id,
-            label: eggshell.nameCs,
-            grams: Math.max(1, Math.round(targets.nutrients.ca_g.recommended! / 0.38 / mealsPerDay)),
-          });
+      // Add stocked raw meaty bone (or stocked eggshell calcium if no bone lot is available).
+      if (slotBone > 0) {
+        totalTargetGrams += slotBone;
+        const pickedBones = pickStockItemsForCategory(
+          'RAW_MEATY_BONE',
+          slotBone,
+          virtualStockGrams,
+          safeLotsFefo,
+          ctx,
+          monoproteinSource,
+          dayRotationTable,
+          plannedDate,
+        );
+        if (pickedBones.length > 0) {
+          pushSafeAll(pickedBones);
+        } else {
+          const eggshellGrams = Math.max(
+            1,
+            Math.round((targets.nutrients.ca_g.recommended ?? 1) / 0.38 / mealsPerDay),
+          );
+          pushSafeAll(
+            pickStockItemsForCategory(
+              'SUPPLEMENT',
+              eggshellGrams,
+              virtualStockGrams,
+              safeLotsFefo,
+              ctx,
+              monoproteinSource,
+              dayRotationTable,
+              plannedDate,
+              'ing-eggshell-powder',
+            ),
+          );
         }
       }
 
       // Morning slot carries liver; second slot (or single meal) carries secreting organ.
-      if (slot === 1) {
-        pushSafe(
-          pickItemWithStockPreference(
+      if (slot === 1 && slotLiver > 0) {
+        const liverTarget = slotLiver * mealsPerDay;
+        totalTargetGrams += liverTarget;
+        pushSafeAll(
+          pickStockItemsForCategory(
             'LIVER',
-            slotLiver * mealsPerDay,
-            dayIdx,
+            liverTarget,
             virtualStockGrams,
             safeLotsFefo,
-            restrictions,
             ctx,
             monoproteinSource,
             dayRotationTable,
-            strictInventoryOnly,
             plannedDate,
           ),
         );
       }
-      if (slot === mealsPerDay) {
-        pushSafe(
-          pickItemWithStockPreference(
+      if (slot === mealsPerDay && slotOrgan > 0) {
+        const organTarget = slotOrgan * mealsPerDay;
+        totalTargetGrams += organTarget;
+        pushSafeAll(
+          pickStockItemsForCategory(
             'SECRETING_ORGAN',
-            slotOrgan * mealsPerDay,
-            dayIdx,
+            organTarget,
             virtualStockGrams,
             safeLotsFefo,
-            restrictions,
             ctx,
             monoproteinSource,
             dayRotationTable,
-            strictInventoryOnly,
             plannedDate,
           ),
         );
       }
 
-      // Layer 2 functional rotation: omitted in strict PREY 80/10/10 or strict inventory-only mode.
-      if (!isPreyMode && !strictInventoryOnly && slotPlant > 0) {
-        if (slot === 1 && safeVeggies.length > 0) {
-          const veg = safeVeggies[dayIdx % safeVeggies.length];
-          pushSafe({
-            refKind: 'INGREDIENT',
-            refId: veg.id,
-            label: veg.nameCs,
-            grams: slotPlant,
-          });
-        } else if (safeFruits.length > 0) {
-          const fruit = safeFruits[dayIdx % safeFruits.length];
-          pushSafe({
-            refKind: 'INGREDIENT',
-            refId: fruit.id,
-            label: fruit.nameCs,
-            grams: Math.max(5, Math.round(slotPlant * 0.6)),
-          });
+      // Layer 2 functional rotation strictly from stocked home items (omitted in PREY 80/10/10).
+      if (!isPreyMode && slotPlant > 0) {
+        totalTargetGrams += slotPlant;
+        if (slot === 1) {
+          pushSafeAll(
+            pickStockItemsForCategory(
+              'VEGETABLE',
+              slotPlant,
+              virtualStockGrams,
+              safeLotsFefo,
+              ctx,
+              monoproteinSource,
+              dayRotationTable,
+              plannedDate,
+            ),
+          );
+        } else {
+          pushSafeAll(
+            pickStockItemsForCategory(
+              'FRUIT',
+              Math.max(5, Math.round(slotPlant * 0.6)),
+              virtualStockGrams,
+              safeLotsFefo,
+              ctx,
+              monoproteinSource,
+              dayRotationTable,
+              plannedDate,
+            ),
+          );
         }
 
-        if (slot === 1 && safeDairy.length > 0 && dayIdx % 2 === 0) {
-          const dairy = safeDairy[dayIdx % safeDairy.length];
-          pushSafe({
-            refKind: 'INGREDIENT',
-            refId: dairy.id,
-            label: dairy.nameCs,
-            grams: Math.max(10, Math.round(slotPlant * 0.7)),
-          });
-        }
-
-        if (slot === 1 && safeKelp && dayIdx % 2 === 0) {
-          pushSafe({
-            refKind: 'INGREDIENT',
-            refId: safeKelp.id,
-            label: safeKelp.nameCs,
-            grams: 1,
-          });
+        if (slot === 1 && dayIdx % 2 === 0) {
+          pushSafeAll(
+            pickStockItemsForCategory(
+              'DAIRY_FERMENTED',
+              Math.max(10, Math.round(slotPlant * 0.7)),
+              virtualStockGrams,
+              safeLotsFefo,
+              ctx,
+              monoproteinSource,
+              dayRotationTable,
+              plannedDate,
+            ),
+          );
+          pushSafeAll(
+            pickStockItemsForCategory(
+              'SUPPLEMENT',
+              1,
+              virtualStockGrams,
+              safeLotsFefo,
+              ctx,
+              monoproteinSource,
+              dayRotationTable,
+              plannedDate,
+              'ing-kelp-powder',
+            ),
+          );
         }
       }
 
@@ -685,9 +727,11 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
   };
 
   const reservedAllocations: PlannedStockAllocation[] = [];
+  let totalAllocatedGrams = 0;
   for (const meal of meals) {
     for (const item of meal.items) {
       if (item.refKind === 'STOCK_LOT' && item.grams > 0) {
+        totalAllocatedGrams += item.grams;
         reservedAllocations.push({
           stockLotId: item.refId,
           plannedMealId: meal.id,
@@ -697,60 +741,126 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
     }
   }
 
-  return { plan, meals, reservedAllocations };
+  return {
+    plan,
+    meals,
+    reservedAllocations,
+    stockShortfallGrams: Math.max(0, Math.round(totalTargetGrams - totalAllocatedGrams)),
+  };
 }
 
-// We repair an existing draft or flagged plan by swapping out any unsafe item with safe balanced replacements.
+// We repair an existing draft or flagged plan strictly from unreserved home stock, removing unsafe or unstocked items.
 export function optimizeMealPlan(
   existingMeals: PlannedMeal[],
   params: GenerateWeeklyPlanParams,
 ): PlannedMeal[] {
-  const { restrictions, ctx } = params;
-  const freshFallback = generateWeeklyPlan({
-    ...params,
-    days: Math.max(1, existingMeals.length),
-  }).meals;
+  const {
+    dog,
+    targets,
+    restrictions,
+    stockLots,
+    activeReservations = [],
+    recentSnapshots = [],
+    ctx,
+    startDate,
+  } = params;
+  const dietStyle = dog.dietStyle ?? 'BARF_CLASSIC';
+  const monoproteinSource = dietStyle === 'MONOPROTEIN' ? dog.monoproteinSource ?? null : null;
 
-  return existingMeals.map((meal, index) => {
+  const { safeLotsFefo, virtualStockGrams } = buildEligibleStockPool(
+    dog,
+    stockLots,
+    activeReservations,
+    restrictions,
+    ctx,
+    startDate,
+    monoproteinSource,
+  );
+
+  const optimizedMeals: PlannedMeal[] = [];
+
+  for (const meal of existingMeals) {
+    const dayRotationTable = buildRotationPenalties(
+      recentSnapshots,
+      optimizedMeals,
+      meal.plannedDate,
+      ctx,
+    );
     const safeExistingItems: PlannedMealItem[] = [];
     let removedGrams = 0;
 
     for (const item of meal.items) {
+      const available =
+        item.refKind === 'STOCK_LOT' ? (virtualStockGrams.get(item.refId) ?? 0) : 0;
       const verdict = checkEligibility(item.refKind, item.refId, restrictions, ctx);
-      if (verdict.canAutoPlan) {
+
+      if (item.refKind === 'STOCK_LOT' && verdict.status === 'SUITABLE' && available > 0) {
+        const clampedGrams = Math.min(item.grams, available);
+        virtualStockGrams.set(
+          item.refId,
+          Math.max(0, Math.round((available - clampedGrams) * 10) / 10),
+        );
         safeExistingItems.push({
           ...item,
+          grams: clampedGrams,
           eligibilityAtPlanTime: verdict.status,
         });
+        if (clampedGrams < item.grams) {
+          removedGrams += item.grams - clampedGrams;
+        }
       } else {
         removedGrams += item.grams;
       }
     }
 
-    // If unsafe pieces were removed or the meal is empty, top up using safe fallback muscle/bone items.
+    // If unsafe or unstocked pieces were removed, top up strictly from remaining unreserved household stock.
     if (removedGrams > 0 || safeExistingItems.length === 0) {
-      const safeMeat = getSafeIngredientsByCategory('MUSCLE_MEAT', restrictions, ctx)[0];
-      if (safeMeat) {
-        safeExistingItems.push({
-          id: `${meal.id}-opt-meat`,
-          refKind: 'INGREDIENT',
-          refId: safeMeat.id,
-          label: safeMeat.nameCs,
-          grams: Math.max(20, Math.round(removedGrams || params.targets.dailyFoodGrams / 2)),
-          eligibilityAtPlanTime: 'SUITABLE',
-        });
-      } else if (freshFallback[index]) {
-        safeExistingItems.push(...freshFallback[index].items);
+      let needed = Math.max(20, Math.round(removedGrams || targets.dailyFoodGrams / Math.max(1, dog.mealsPerDay || 2)));
+      const fallbackCategories: IngredientCategory[] = ['MUSCLE_MEAT', 'OILY_FISH', 'RAW_MEATY_BONE'];
+      let replacementIdx = 0;
+
+      for (const cat of fallbackCategories) {
+        if (needed <= 0) {
+          break;
+        }
+        const picks = pickStockItemsForCategory(
+          cat,
+          needed,
+          virtualStockGrams,
+          safeLotsFefo,
+          ctx,
+          monoproteinSource,
+          dayRotationTable,
+          meal.plannedDate,
+        );
+        for (const picked of picks) {
+          const verdict = checkEligibility(picked.refKind, picked.refId, restrictions, ctx);
+          if (!verdict.canAutoPlan) {
+            continue;
+          }
+          replacementIdx += 1;
+          safeExistingItems.push({
+            id: `${meal.id}-opt-${replacementIdx}`,
+            refKind: picked.refKind,
+            refId: picked.refId,
+            label: picked.label,
+            grams: picked.grams,
+            eligibilityAtPlanTime: verdict.status,
+          });
+          needed = Math.max(0, needed - picked.grams);
+        }
       }
     }
 
-    return {
+    optimizedMeals.push({
       ...meal,
       items: safeExistingItems,
       needsReview: false,
       reviewReason: null,
-    };
-  });
+    });
+  }
+
+  return optimizedMeals;
 }
 
 // We total every safe ingredient needed for a plan, subtract suitable home stock, and leave manual pricing optional.

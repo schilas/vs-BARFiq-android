@@ -40,7 +40,7 @@ export function DiaryView() {
   const [fedAt, setFedAt] = useState(() => new Date().toISOString().slice(0, 16));
   const [notes, setNotes] = useState('');
   const [overrideConfirmed, setOverrideConfirmed] = useState(false);
-  const [periodDays, setPeriodDays] = useState<1 | 7 | 14 | 30 | 60>(7);
+  const [periodDays, setPeriodDays] = useState<1 | 7 | 14 | 21 | 30 | 60>(7);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [olderCloudFeedings, setOlderCloudFeedings] = useState<FeedingEvent[]>([]);
   const [olderCloudNote, setOlderCloudNote] = useState<string | null>(null);
@@ -413,7 +413,7 @@ export function DiaryView() {
             </div>
 
             <div className="mt-4 flex flex-wrap gap-1.5" role="group" aria-label={t('diary.windowAriaLabel')}>
-              {([1, 7, 14, 30, 60] as const).map((d) => (
+              {([1, 7, 14, 21, 30, 60] as const).map((d) => (
                 <button
                   key={d}
                   type="button"
@@ -426,9 +426,11 @@ export function DiaryView() {
                       ? t('diary.periodWeek')
                       : d === 14
                         ? t('diary.periodFortnight')
-                        : d === 30
-                          ? t('diary.periodMonth')
-                          : t('diary.periodSixtyDays')}
+                        : d === 21
+                          ? t('diary.periodThreeWeeks')
+                          : d === 30
+                            ? t('diary.periodMonth')
+                            : t('diary.periodSixtyDays')}
                 </button>
               ))}
             </div>

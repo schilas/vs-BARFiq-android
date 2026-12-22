@@ -40,6 +40,13 @@ interface AppContextValue {
   isOnline: boolean;
   pendingSyncCount: number;
   signInLocal: (email: string, displayName: string, isAdmin?: boolean) => Promise<void>;
+  signInExternal: (user: {
+    id: string;
+    email: string;
+    displayName: string;
+    isSystemAdmin?: boolean;
+    createdAt?: string;
+  }) => Promise<void>;
   signOut: () => Promise<void>;
   acceptConsentNow: () => Promise<void>;
   triggerSyncNow: () => Promise<{ syncedCount: number; failedCount: number }>;
@@ -222,6 +229,88 @@ export function AppProvider({
     [repo, refreshHouseholds],
   );
 
+  // We keep the real Supabase cloud user ID in our local vault so Row-Level Security and sync match the exact cloud account.
+  // Source: https://supabase.com/docs/reference/javascript/auth-getsession
+  const signInExternal = useCallback(
+    async (input: {
+      id: string;
+      email: string;
+      displayName: string;
+      isSystemAdmin?: boolean;
+      createdAt?: string;
+    }) => {
+      const user = await repo.upsertExternalUser({
+        id: input.id,
+        email: input.email,
+        displayName: input.displayName,
+        isSystemAdmin: Boolean(input.isSystemAdmin),
+        authMode: 'supabase',
+        createdAt: input.createdAt ?? new Date().toISOString(),
+      });
+      setActiveUserId(user.id);
+      try {
+        globalThis.localStorage?.setItem(USER_STORAGE_KEY, user.id);
+      } catch {
+        // ignore
+      }
+      const existing = await repo.getUserHouseholds(user.id);
+      if (existing.length === 0) {
+        await repo.createHousehold(user, `Domácnost (${user.displayName})`);
+      }
+      await refreshHouseholds();
+    },
+    [repo, refreshHouseholds],
+  );
+
+  // We listen for active Supabase sessions (including OAuth returns) so cloud accounts hydrate directly under their real UUID.
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client) {
+      return;
+    }
+
+    let cancelled = false;
+    const hydrateFromSessionUser = async (sessionUser: {
+      id: string;
+      email?: string | null;
+      created_at?: string;
+      user_metadata?: Record<string, unknown> | null;
+    }) => {
+      if (cancelled || !sessionUser.id) return;
+      const email = sessionUser.email ?? '';
+      const metaName =
+        (typeof sessionUser.user_metadata?.display_name === 'string' &&
+          sessionUser.user_metadata.display_name) ||
+        (typeof sessionUser.user_metadata?.full_name === 'string' &&
+          sessionUser.user_metadata.full_name) ||
+        email.split('@')[0] ||
+        'BARFiq';
+      await signInExternal({
+        id: sessionUser.id,
+        email,
+        displayName: metaName,
+        createdAt: sessionUser.created_at,
+      });
+    };
+
+    void client.auth.getSession().then(({ data }) => {
+      if (data.session?.user) {
+        void hydrateFromSessionUser(data.session.user);
+      }
+    });
+
+    const { data: listener } = client.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        void hydrateFromSessionUser(session.user);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      listener.subscription.unsubscribe();
+    };
+  }, [signInExternal]);
+
   const signOut = useCallback(async () => {
     const client = getSupabaseClient();
     if (client) {
@@ -297,6 +386,7 @@ export function AppProvider({
     isOnline,
     pendingSyncCount,
     signInLocal,
+    signInExternal,
     signOut,
     acceptConsentNow,
     triggerSyncNow,

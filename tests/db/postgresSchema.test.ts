@@ -18,6 +18,10 @@ const v22DeltaMigrationSql = readFileSync(
   resolve(process.cwd(), 'supabase/migrations/20261207000001_v22_delta.sql'),
   'utf8',
 );
+const p1ConsentAndCustomDietMigrationSql = readFileSync(
+  resolve(process.cwd(), 'supabase/migrations/20261222000001_rls_consent_and_custom_diet.sql'),
+  'utf8',
+);
 const seedSql = readFileSync(resolve(process.cwd(), 'supabase/seed.sql'), 'utf8');
 
 describe('Supabase PostgreSQL 17 schema, triggers, and RLS verification', () => {
@@ -43,6 +47,7 @@ describe('Supabase PostgreSQL 17 schema, triggers, and RLS verification', () => 
     await pg.exec(migrationSql);
     await pg.exec(catalogExtMigrationSql);
     await pg.exec(v22DeltaMigrationSql);
+    await pg.exec(p1ConsentAndCustomDietMigrationSql);
     await pg.exec(seedSql);
 
     // Capture row counts after first seed, then re-run seedSql to prove 100% idempotency (zero duplicates).
@@ -212,6 +217,54 @@ describe('Supabase PostgreSQL 17 schema, triggers, and RLS verification', () => 
     );
     expect(finalStatus.rows[0].verification_status).toBe('VERIFIED');
     expect(finalStatus.rows[0].confirmation_count).toBe(3);
+
+    // 6. Verify P1 RLS legal consent parity on all 7 operational tables in WITH CHECK policies.
+    const consentGatedTables = [
+      'stock_lots',
+      'stock_transactions',
+      'stock_reservations',
+      'shopping_lists',
+      'shopping_items',
+      'weight_records',
+      'health_events',
+    ];
+    const policyRes = await pg.query<{ tablename: string; with_check: string | null }>(`
+      select tablename, with_check
+      from pg_policies
+      where schemaname = 'public'
+        and tablename = any($1::text[]);
+    `, [consentGatedTables]);
+
+    for (const tbl of consentGatedTables) {
+      const match = policyRes.rows.find((r) => r.tablename === tbl);
+      expect(match, `Missing RLS policy on public.${tbl}`).toBeDefined();
+      expect(match?.with_check ?? '').toMatch(/has_accepted_legal_consent/i);
+    }
+
+    // 7. Verify P2 CUSTOM diet style and manual macro/kcal override columns on dogs & dog_profile_versions.
+    const customDogId = '77777777-7777-4777-8777-777777777777';
+    await pg.exec(`
+      insert into public.dogs (
+        id, household_id, name, breed_id, sex, birth_date, current_weight_kg, target_weight_kg,
+        life_stage, activity_level, bcs, mcs, diet_style,
+        custom_muscle_pct, custom_bone_pct, custom_liver_pct, custom_secreting_organ_pct, custom_plant_pct,
+        custom_daily_kcal_override
+      )
+      values (
+        '${customDogId}', '${hhId}', 'CustomDog', 'breed-border-collie', 'FEMALE', '2024-01-01', 18, 18,
+        'ADULT', 'NORMAL', 5, 'NORMAL', 'CUSTOM',
+        65, 15, 5, 5, 10, 950
+      );
+    `);
+    const customDogRow = await pg.query<{ diet_style: string; custom_daily_kcal_override: string }>(
+      `select diet_style, custom_daily_kcal_override from public.dogs where id = '${customDogId}';`,
+    );
+    expect(customDogRow.rows[0].diet_style).toBe('CUSTOM');
+    expect(Number(customDogRow.rows[0].custom_daily_kcal_override)).toBe(950);
+
+    await expect(
+      pg.exec(`update public.dogs set diet_style = 'INVALID_STYLE' where id = '${customDogId}';`),
+    ).rejects.toThrow();
 
     await pg.close();
   });

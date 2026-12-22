@@ -135,4 +135,45 @@ describe('dogNeeds deterministic calculator', () => {
     );
     expect(mono.factorsApplied).toContain('diet_style_monoprotein_lamb');
   });
+
+  it('honors CUSTOM diet style manual macro percentages and daily kcal override deterministically (P2)', () => {
+    const custom = calculateDogNutritionalNeeds(
+      makeDog({
+        dietStyle: 'CUSTOM',
+        customMusclePct: 60,
+        customBonePct: 15,
+        customLiverPct: 5,
+        customSecretingOrganPct: 5,
+        customPlantPct: 15,
+        customDailyKcalOverride: 1600,
+      }),
+      '2026-12-22',
+    );
+
+    expect(custom.merKcal).toBe(1600);
+    expect(custom.dailyFoodGrams).toBe(1000);
+    expect(custom.barfBreakdownGrams.muscleMeat).toBe(600);
+    expect(custom.barfBreakdownGrams.rawMeatyBone).toBe(150);
+    expect(custom.barfBreakdownGrams.liver).toBe(50);
+    expect(custom.barfBreakdownGrams.secretingOrgan).toBe(50);
+    expect(custom.barfBreakdownGrams.plantAndFunctional).toBe(150);
+    expect(custom.factorsApplied).toContain('diet_style_custom');
+    expect(custom.factorsApplied).toContain('custom_daily_kcal_override');
+
+    // Zero-plant custom diet yields exactly 0g plantAndFunctional.
+    const zeroPlant = calculateDogNutritionalNeeds(
+      makeDog({
+        dietStyle: 'CUSTOM',
+        customMusclePct: 75,
+        customBonePct: 15,
+        customLiverPct: 5,
+        customSecretingOrganPct: 5,
+        customPlantPct: 0,
+        customDailyKcalOverride: 1600,
+      }),
+      '2026-12-22',
+    );
+    expect(zeroPlant.barfBreakdownGrams.plantAndFunctional).toBe(0);
+    expect(zeroPlant.barfBreakdownGrams.muscleMeat).toBe(750);
+  });
 });

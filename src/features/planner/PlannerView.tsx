@@ -7,6 +7,7 @@ import { SafetyBadge } from '../../components/ui/SafetyBadge';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { useAppContext } from '../../context/AppContext';
 import { ALLERGEN_GROUP_LABELS } from '../../data/nutrients';
+import { computeAvailableStockGrams } from '../../domain/ilpSolver';
 import type { RetrospectiveAuditReport } from '../../domain/retrospectiveShopping';
 import { buildRotationPenalties } from '../../domain/rotationEngine';
 
@@ -16,12 +17,12 @@ export function PlannerView() {
     useAppContext();
 
   const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [manualSourceKey, setManualSourceKey] = useState('INGREDIENT:ing-beef-chuck');
+  const [manualLotId, setManualLotId] = useState('');
   const [manualGrams, setManualGrams] = useState('200');
   const [manualSlot, setManualSlot] = useState('1');
-  const [strictInventoryOnly, setStrictInventoryOnly] = useState(false);
   const [retroDays, setRetroDays] = useState<30 | 45 | 60>(45);
   const [retroAudit, setRetroAudit] = useState<RetrospectiveAuditReport | null>(null);
+  const [manualError, setManualError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   // We pull each active plan together with its meals in one trip so the screen updates smoothly without extra redraws.
@@ -40,31 +41,62 @@ export function PlannerView() {
       [db, activeDogId],
     ) ?? [];
 
+  // We read only unreserved stock packs in this household so manual planning also respects strict stock-only rules.
+  const householdStockState = useLiveQuery(
+    async () => {
+      if (!activeHouseholdId) {
+        return [];
+      }
+      const [lots, activeReservations] = await Promise.all([
+        db.stockLots
+          .where('householdId')
+          .equals(activeHouseholdId)
+          .filter((l) => l.remainingGrams > 0)
+          .toArray(),
+        db.stockReservations
+          .where('householdId')
+          .equals(activeHouseholdId)
+          .filter((r) => r.status === 'ACTIVE')
+          .toArray(),
+      ]);
+      return lots
+        .map((lot) => ({
+          lot,
+          availableGrams: computeAvailableStockGrams(lot, activeReservations),
+        }))
+        .filter((row) => row.availableGrams > 0);
+    },
+    [db, activeHouseholdId],
+  );
+
+  const availableStockLots = useMemo(() => householdStockState ?? [], [householdStockState]);
+
   const rotationSummary = useMemo(() => {
     const ctx = {
       ingredientsById: Object.fromEntries(ingredients.map((i) => [i.id, i])),
       catalogItemsById: Object.fromEntries(catalogItems.map((c) => [c.id, c])),
       compositionVersionsById: {},
       recipeVersionsById: {},
-      stockLotsById: {},
+      stockLotsById: Object.fromEntries(availableStockLots.map((row) => [row.lot.id, row.lot])),
     };
     return buildRotationPenalties(recentSnapshots, [], startDate, ctx);
-  }, [ingredients, catalogItems, recentSnapshots, startDate]);
+  }, [ingredients, catalogItems, availableStockLots, recentSnapshots, startDate]);
+
   const manualSourceOptions = useMemo(
-    () => [
-      ...ingredients.map((i) => ({
-        id: `INGREDIENT:${i.id}`,
-        label: locale === 'cs' ? i.nameCs : i.nameEn,
-        sublabel: 'BARF',
+    () =>
+      availableStockLots.map((row) => ({
+        id: row.lot.id,
+        label: row.lot.label,
+        sublabel: `${row.availableGrams} g`,
       })),
-      ...catalogItems.map((c) => ({
-        id: `CATALOG_ITEM:${c.id}`,
-        label: `${c.brand} - ${locale === 'cs' ? c.nameCs : c.nameEn}`,
-        sublabel: c.itemType,
-      })),
-    ],
-    [ingredients, catalogItems, locale],
+    [availableStockLots],
   );
+  const selectedManualLotId = useMemo(() => {
+    if (manualLotId && availableStockLots.some((row) => row.lot.id === manualLotId)) {
+      return manualLotId;
+    }
+    return availableStockLots[0]?.lot.id ?? '';
+  }, [manualLotId, availableStockLots]);
   const planData = useLiveQuery(
     async () => {
       if (!activeDogId) {
@@ -161,9 +193,7 @@ export function PlannerView() {
   const handleAutoGenerate = async () => {
     setBusy(true);
     try {
-      await repo.generateAndSaveWeeklyPlan(currentUser.id, activeDog.id, startDate, 7, {
-        strictInventoryOnly,
-      });
+      await repo.generateAndSaveWeeklyPlan(currentUser.id, activeDog.id, startDate, 7);
     } finally {
       setBusy(false);
     }
@@ -215,31 +245,30 @@ export function PlannerView() {
 
   const handleManualAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    const [kind, refId] = manualSourceKey.split(':');
-    const refKind: 'INGREDIENT' | 'CATALOG_ITEM' =
-      kind === 'CATALOG_ITEM' ? 'CATALOG_ITEM' : 'INGREDIENT';
-    let label: string | null = null;
-    if (refKind === 'CATALOG_ITEM') {
-      const item = catalogItems.find((c) => c.id === refId);
-      if (!item) return;
-      label = `${item.brand} - ${locale === 'cs' ? item.nameCs : item.nameEn}`;
-    } else {
-      const ing = ingredients.find((i) => i.id === refId);
-      if (!ing) return;
-      label = locale === 'cs' ? ing.nameCs : ing.nameEn;
+    setManualError(null);
+    const chosen = availableStockLots.find((row) => row.lot.id === selectedManualLotId);
+    if (!chosen) return;
+    try {
+      await repo.addManualPlannedMeal(currentUser.id, {
+        householdId: activeHouseholdId,
+        dogId: activeDog.id,
+        mealPlanId: activePlan?.id,
+        plannedDate: startDate,
+        mealSlot: Number(manualSlot) || 1,
+        refKind: 'STOCK_LOT',
+        refId: chosen.lot.id,
+        label: chosen.lot.label,
+        grams: Math.max(1, Number(manualGrams) || 100),
+      });
+    } catch (err) {
+      setManualError(err instanceof Error ? err.message : String(err));
     }
-    await repo.addManualPlannedMeal(currentUser.id, {
-      householdId: activeHouseholdId,
-      dogId: activeDog.id,
-      mealPlanId: activePlan?.id,
-      plannedDate: startDate,
-      mealSlot: Number(manualSlot) || 1,
-      refKind,
-      refId,
-      label,
-      grams: Math.max(1, Number(manualGrams) || 100),
-    });
   };
+
+  const hasEmptyStockPlan =
+    Boolean(activePlan) &&
+    plannedMeals.length > 0 &&
+    plannedMeals.every((meal) => meal.items.length === 0);
 
   return (
     <div className="space-y-6">
@@ -276,15 +305,17 @@ export function PlannerView() {
               />
             </div>
 
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium">
-              <input
-                type="checkbox"
-                checked={strictInventoryOnly}
-                onChange={(e) => setStrictInventoryOnly(e.target.checked)}
-                className="h-4 w-4 accent-[#0A5E4E]"
-              />
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold"
+              style={{
+                borderColor: 'var(--aura-phthalo)',
+                backgroundColor: 'var(--bg-elevated)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <Lock size={13} aria-hidden="true" />
               <span>{t('planner.strictInventoryOnlyLabel')}</span>
-            </label>
+            </span>
 
             <button
               type="button"
@@ -382,7 +413,27 @@ export function PlannerView() {
             </h2>
           </div>
 
-          {plannedMeals.length === 0 ? (
+          {hasEmptyStockPlan ? (
+            <div
+              role="status"
+              className="rounded-lg border p-4 text-sm"
+              style={{
+                borderColor: 'var(--border-strong)',
+                backgroundColor: 'var(--bg-elevated)',
+              }}
+            >
+              <p className="m-0 mb-3" style={{ color: 'var(--text-secondary)' }}>
+                {t('planner.emptyStockPlanAlert')}
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab('stock')}
+                className="aura-btn-secondary text-xs"
+              >
+                {t('planner.goToStockCta')}
+              </button>
+            </div>
+          ) : plannedMeals.length === 0 ? (
             <p className="m-0 text-sm" style={{ color: 'var(--text-muted)' }}>
               {t('planner.noPlans')}
             </p>
@@ -410,16 +461,22 @@ export function PlannerView() {
                       </span>
                     )}
                   </div>
-                  <ul className="m-0 list-none space-y-1.5 p-0 text-sm">
-                    {meal.items.map((item) => (
-                      <li key={item.id} className="flex flex-wrap items-center justify-between gap-2">
-                        <span>
-                          {item.label} - <strong className="font-display tabular-nums">{item.grams} g</strong>
-                        </span>
-                        <SafetyBadge status={item.eligibilityAtPlanTime} />
-                      </li>
-                    ))}
-                  </ul>
+                  {meal.items.length === 0 ? (
+                    <p className="m-0 text-xs" style={{ color: 'var(--text-muted)' }}>
+                      {t('planner.slotStockShortfall')}
+                    </p>
+                  ) : (
+                    <ul className="m-0 list-none space-y-1.5 p-0 text-sm">
+                      {meal.items.map((item) => (
+                        <li key={item.id} className="flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            {item.label} - <strong className="font-display tabular-nums">{item.grams} g</strong>
+                          </span>
+                          <SafetyBadge status={item.eligibilityAtPlanTime} />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               ))}
             </div>
@@ -430,47 +487,58 @@ export function PlannerView() {
         <div className="space-y-5">
           <section className="aura-card p-5">
             <h2 className="m-0 mb-3 text-base font-bold">{t('planner.manualAddTitle')}</h2>
-            <form onSubmit={handleManualAdd} className="space-y-3">
-              <SearchableSelect
-                id="manual-plan-ing"
-                label={t('planner.manualSourceLabel')}
-                options={manualSourceOptions}
-                value={manualSourceKey}
-                onChange={setManualSourceKey}
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label htmlFor="manual-plan-grams" className="text-xs font-medium">
-                    {t('planner.manualGramsLabel')}
-                  </label>
-                  <input
-                    id="manual-plan-grams"
-                    type="number"
-                    min={1}
-                    value={manualGrams}
-                    onChange={(e) => setManualGrams(e.target.value)}
-                    className="aura-input tabular-nums"
-                  />
+            {manualSourceOptions.length === 0 ? (
+              <p className="m-0 text-xs" style={{ color: 'var(--text-muted)' }}>
+                {t('planner.manualNoStockHint')}
+              </p>
+            ) : (
+              <form onSubmit={handleManualAdd} className="space-y-3">
+                <SearchableSelect
+                  id="manual-plan-ing"
+                  label={t('planner.manualStockSourceLabel')}
+                  options={manualSourceOptions}
+                  value={selectedManualLotId}
+                  onChange={setManualLotId}
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label htmlFor="manual-plan-grams" className="text-xs font-medium">
+                      {t('planner.manualGramsLabel')}
+                    </label>
+                    <input
+                      id="manual-plan-grams"
+                      type="number"
+                      min={1}
+                      value={manualGrams}
+                      onChange={(e) => setManualGrams(e.target.value)}
+                      className="aura-input tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="manual-plan-slot" className="text-xs font-medium">
+                      {t('planner.slotLabel')}
+                    </label>
+                    <input
+                      id="manual-plan-slot"
+                      type="number"
+                      min={1}
+                      max={4}
+                      value={manualSlot}
+                      onChange={(e) => setManualSlot(e.target.value)}
+                      className="aura-input tabular-nums"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label htmlFor="manual-plan-slot" className="text-xs font-medium">
-                    {t('planner.slotLabel')}
-                  </label>
-                  <input
-                    id="manual-plan-slot"
-                    type="number"
-                    min={1}
-                    max={4}
-                    value={manualSlot}
-                    onChange={(e) => setManualSlot(e.target.value)}
-                    className="aura-input tabular-nums"
-                  />
-                </div>
-              </div>
-              <button type="submit" className="aura-btn-secondary w-full">
-                {t('app.add')}
-              </button>
-            </form>
+                {manualError && (
+                  <p className="m-0 text-xs font-medium" style={{ color: 'var(--safety-forbidden-bg)' }}>
+                    {manualError}
+                  </p>
+                )}
+                <button type="submit" className="aura-btn-secondary w-full">
+                  {t('app.add')}
+                </button>
+              </form>
+            )}
           </section>
 
           <section className="aura-card p-5">

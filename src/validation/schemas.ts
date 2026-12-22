@@ -21,8 +21,14 @@ export const DogProfileInputSchema = z.object({
   activityLevel: z.enum(['LOW', 'NORMAL', 'HIGH', 'WORKING_SPORT']),
   bcs: z.number().int().min(1).max(9),
   mcs: z.enum(['NORMAL', 'MILD_LOSS', 'MODERATE_LOSS', 'SEVERE_LOSS']),
-  dietStyle: z.enum(['BARF_CLASSIC', 'PREY_80_10_10', 'MONOPROTEIN']).optional(),
+  dietStyle: z.enum(['BARF_CLASSIC', 'PREY_80_10_10', 'MONOPROTEIN', 'CUSTOM']).optional(),
   monoproteinSource: z.string().nullable().optional(),
+  customMusclePct: z.number().min(0).max(100).nullable().optional(),
+  customBonePct: z.number().min(0).max(100).nullable().optional(),
+  customLiverPct: z.number().min(0).max(100).nullable().optional(),
+  customSecretingOrganPct: z.number().min(0).max(100).nullable().optional(),
+  customPlantPct: z.number().min(0).max(100).nullable().optional(),
+  customDailyKcalOverride: z.number().min(100).max(15000).nullable().optional(),
 });
 
 // We check community product submissions before publishing them to the shared catalog.

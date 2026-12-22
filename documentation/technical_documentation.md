@@ -1,6 +1,6 @@
 # BARFiq Technical Documentation
 
-This document provides the architectural reference, deterministic nutrition and safety specifications, offline-first persistence design, Supabase PostgreSQL schema details, and Web/PWA/Android build pipeline for BARFiq v2.2.
+This document provides the technical reference, deterministic nutrition and safety specifications, offline-first persistence design, Supabase PostgreSQL schema details, and Web/PWA/Android build pipeline for BARFiq v2.2. For high-level system context, C4 diagrams, runtime sequence flows, ADRs, and risk analysis, see `documentation/architecture_documentation.md`.
 
 ## System Architecture
 
@@ -27,11 +27,9 @@ src/
     layout/AppShell.tsx           # 5-destination responsive nav + dog/sync/lang/theme bar
     ui/                           # SafetyBadge, SearchableSelect, CompressedPhotoInput
   context/AppContext.tsx          # Active user, consent guard, household, active dog, sync
-  data/                           # Breeds (37), Layer 1/2 nutrient specs (33/8), 78 raw staples, 69 commercial items
-scripts/
-  generate-catalog-seed.ts        # Deterministic generator for idempotent supabase/seed.sql
+  data/                           # Breeds (37), Layer 1/2 nutrient specs (35/8), 78 raw staples, 69 commercial items
   db/
-    barfiqDb.ts                   # Dexie 4 schema & indexes
+    barfiqDb.ts                   # Dexie 4 schema (v2), indexes & immutability hooks
     repositories.ts               # Offline-first repositories + consent & role enforcement
     syncEngine.ts                 # Idempotent sync queue flush + 90-day synced log pruner
   domain/
@@ -48,8 +46,11 @@ scripts/
   features/                       # auth, diary, planner, stock, dogs, catalog views
   i18n/                           # cs.json, en.json, i18next bootstrap (100% key parity)
   lib/                            # imageCompression.ts (<=1200px), supabaseClient.ts, i18nLanguageParser.ts
+  styles/tokens.css               # AURA Light/Dark CSS custom properties
   types/domain.ts                 # Strict TypeScript domain contracts
   validation/schemas.ts           # Zod boundary validation schemas
+scripts/
+  generate-catalog-seed.ts        # Deterministic generator for idempotent supabase/seed.sql
 supabase/
   config.toml
   migrations/
@@ -99,7 +100,7 @@ Hard rules enforced across the engine:
 
 ### Two-Layer Nutrition System
 
-- **Layer 1 (`src/domain/nutritionEngine.ts`):** Aggregates known quantitative values across 35 nutrients (including exact marine `epa_mg` and `dha_mg` where plant ALA is strictly `0` EPA/DHA). `evaluateRollingWindowNutrition` computes rolling `1/7/14/30/60`-day averages, `Ca:P` ratios, and `omega3Breakdown` (`epaDailyMg`, `dhaDailyMg`, `epaPlusDhaDailyMg`, `epaToDhaRatio`) strictly from frozen immutable snapshots (`snapshotToMealNutritionSummary`). Missing values remain strictly `null` (`unknown`).
+- **Layer 1 (`src/domain/nutritionEngine.ts`):** Aggregates known quantitative values across 35 nutrients (including exact marine `epa_mg` and `dha_mg` where plant ALA is strictly `0` EPA/DHA). `evaluateRollingWindowNutrition` computes rolling `1/7/14/21/30/60`-day averages, `Ca:P` ratios, and `omega3Breakdown` (`epaDailyMg`, `dhaDailyMg`, `epaPlusDhaDailyMg`, `epaToDhaRatio`) strictly from frozen immutable snapshots (`snapshotToMealNutritionSummary`). Missing values remain strictly `null` (`unknown`).
 - **Layer 2 (`src/domain/functionalTracker.ts`):** Counts servings of 8 bioactive functional tags (`ANTIOXIDANTS`, `PROBIOTICS`, `JOINT_COLLAGEN`, `SOLUBLE_FIBER`, `INSOLUBLE_FIBER`, `PREBIOTIC_FIBER`, `DIGESTIVE_ENZYMES`, `OMEGA_MARINE`) across configurable rolling windows and emits alerts for missing groups.
 
 ### Localization & GenAI Boundary Guard (`src/lib/i18nLanguageParser.ts`)
@@ -115,6 +116,8 @@ Hard rules enforced across the engine:
 - Dexie `version(2)` adds `stockReservations` (`&id, &lockToken, householdId, stockLotId, mealPlanId, dogId, status`) and runtime `'updating'` immutability hooks (`IMMUTABLE_ENTITY`) on `feedingSnapshots`, `dogProfileVersions`, `recipeVersions`, and `productCompositionVersions` (permitting only `syncStatus` updates).
 - `logFeedingEvent` executes inside a single Dexie read-write transaction that writes `feeding_events`, an immutable `feeding_snapshots` record (freezing `caToPRatio`, `proteinGramsByGroup`, and `entityVersionRefs`), a `stock_transactions` entry keyed by unique `idempotencyKey`, decrements `stock_lots`, consumes matching `stockReservations`, and enqueues a `syncQueue` item. Replaying the same `clientOperationId` returns the existing record with zero duplicate stock deductions.
 - `pruneHistoricalLocalCache` removes local `SYNCED` `feeding_events`, `feeding_snapshots`, `weight_records`, and `health_events` older than 90 days while preserving all `PENDING_UPLOAD` entries, active dogs, and current stock.
+- `src/db/syncEngine.ts` (`serializePayloadForPostgres`, `createSupabaseSyncTransport`, `flushSyncQueue`) deterministically converts camelCase Dexie records to snake_case PostgreSQL columns (mapping JSONB `*_json` fields and stripping local-only cache fields), dispatches `reserve_stock_for_plan`, `release_plan_reservations`, and `apply_feeding_with_stock_deduction` RPCs, and marks uploaded local Dexie records `syncStatus = 'SYNCED'` so 90-day pruning works cleanly.
+- `AppProvider` (`signInExternal`) and `AuthAndConsentGate` persist real Supabase `auth.users.id` UUIDs via `BarfiqRepository.upsertExternalUser` across email/password sign-up, sign-in, and OAuth/session hydration while preserving offline local fallback (`usr-*`) when Supabase is unconfigured.
 
 ### Client-Side Image Compression (`src/lib/imageCompression.ts`)
 
@@ -159,9 +162,15 @@ npm run build
 # Build web bundle and sync assets + plugins into native Android project
 npm run cap:sync
 
-# Open native project in Android Studio to compile APK/AAB
+# Build debug APK (Gradle copyDebugApkToRoot copies BARFiq-v<versionName>.apk to workspace root)
+cd android
+.\gradlew.bat assembleDebug
+
+# Open native project in Android Studio to compile signed release APK/AAB
 npx cap open android
 ```
+
+> **Note:** On Web/PWA, `vite-plugin-pwa` uses `registerType: 'autoUpdate'` (`skipWaiting: true`, `clientsClaim: true`). Inside native Capacitor Android (`Capacitor.isNativePlatform()`), `src/main.tsx` actively unregisters any legacy Workbox service worker and purges Cache Storage on boot so APK upgrades never serve a stale cached JS bundle.
 
 ### Connecting a Remote Supabase Project
 
@@ -172,7 +181,7 @@ VITE_SUPABASE_URL=https://<20-char-project-ref>.supabase.co
 VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
 ```
 
-Apply `supabase/migrations/20261202000001_barfiq_schema.sql` and `supabase/seed.sql` to your Supabase project using the Supabase CLI or Supabase MCP once the 20-character project ref is provisioned.
+Apply all four migrations in order (`supabase/migrations/20261202000001_barfiq_schema.sql`, `supabase/migrations/20261202000002_catalog_nutrients_extension.sql`, `supabase/migrations/20261207000001_v22_delta.sql`, `supabase/migrations/20261222000001_rls_consent_and_custom_diet.sql`) and `supabase/seed.sql` to your Supabase project using the Supabase CLI or Supabase MCP.
 
 ## Document History
 
@@ -182,3 +191,5 @@ Apply `supabase/migrations/20261202000001_barfiq_schema.sql` and `supabase/seed.
 | 1.0.1 | 2026-12-02 | Vojtech Sildberger | Applied and verified BARFiq schema migrations, FK indexes, and reference seeds on live Supabase project `zsqaekkbzlofsrlteoav` |
 | 1.1.0 | 2026-12-03 | Vojtech Sildberger | Extended BARF catalog schema (`20261202000002_catalog_nutrients_extension.sql`), added 33-nutrient/8-tag dictionary, seeded 78 raw staples + 69 commercial items (62 unverifiable) idempotently on live Supabase and Dexie |
 | 1.2.0 | 2026-12-07 | Vojtech Sildberger | Documented BARFiq v2.2 Delta architecture: deterministic Simplex/B&B ILP solver (`ilpSolver.ts`), Dexie v2 + SQL `stock_reservations` locks, 30-60d retrospective shopping engine, 1-5d rotation engine, PREY 80/10/10 & Monoprotein & custom meal slots, granular EPA/DHA + Ca:P rolling balance, strict entity versioning triggers, expanded health/vet PDF export, community safety locking, and GenAI boundary guard (`i18nLanguageParser.ts`) |
+| 1.2.1 | 2026-12-22 | Vojtech Sildberger | Linked `architecture_documentation.md`, fixed directory tree indentation and 35-nutrient count, documented native Android SW cache purge and Gradle APK output task, and listed all three ordered SQL migrations |
+| 1.3.0 | 2026-12-22 | Vojtech Sildberger | Documented P0-P3 audit remediation: cloud sync snake_case serializer + reservation RPC dispatch + local SYNCED stamping, Supabase auth UUID mapping (`upsertExternalUser`), `20261222000001_rls_consent_and_custom_diet.sql` RLS consent parity & CUSTOM diet schema, CUSTOM manual macro/kcal overrides, interactive meal slot builder, 21-day window, and community catalog v+1 / merge UI controls |

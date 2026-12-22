@@ -1,4 +1,5 @@
 // We synchronize offline edits to Supabase using idempotency keys and keep local device storage lean at 90 days.
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { getSupabaseClient } from '../lib/supabaseClient';
 import {
   LOCAL_LOG_RETENTION_DAYS,
@@ -24,6 +25,133 @@ export interface PruneCacheResult {
   prunedWeightRecords: number;
 }
 
+// Local-only device cache fields stay on the phone and are never sent as cloud table columns.
+const LOCAL_ONLY_FIELDS = new Set([
+  'syncStatus',
+  'photoDataUrl',
+  'attachmentDataUrl',
+  'labelPhotoDataUrl',
+]);
+
+// Cloud tables store certain nested snapshots under explicit `_json` column names.
+const JSON_COLUMN_OVERRIDES: Record<string, string> = {
+  mealSlotRoutines: 'meal_slot_routines_json',
+  nutrientsKnownTotal: 'nutrients_known_total_json',
+  frozenItems: 'frozen_items_json',
+  proteinGramsByGroup: 'protein_grams_by_group_json',
+  entityVersionRefs: 'entity_version_refs_json',
+};
+
+const TABLE_SPECIFIC_COLUMN_OVERRIDES: Record<string, Record<string, string>> = {
+  feeding_events: { items: 'items_json' },
+  planned_meals: { items: 'items_json' },
+  recipe_versions: { lines: 'lines_json' },
+  product_composition_versions: { lines: 'lines_json' },
+};
+
+// We translate local camelCase labels into Postgres snake_case column labels so cloud upserts match table schemas cleanly.
+function toSnakeCaseKey(key: string): string {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .toLowerCase();
+}
+
+export function serializePayloadForPostgres(
+  payload: Record<string, unknown>,
+  entityTable?: string,
+): Record<string, unknown> {
+  const tableOverrides = entityTable ? TABLE_SPECIFIC_COLUMN_OVERRIDES[entityTable] : undefined;
+  const serialized: Record<string, unknown> = {};
+
+  for (const [key, value] of Object.entries(payload)) {
+    if (LOCAL_ONLY_FIELDS.has(key) || value === undefined) {
+      continue;
+    }
+    const mappedKey = tableOverrides?.[key] ?? JSON_COLUMN_OVERRIDES[key] ?? toSnakeCaseKey(key);
+    serialized[mappedKey] = value;
+  }
+
+  return serialized;
+}
+
+// We translate a queued reservation record into the exact arguments expected by the cloud row-locking procedure.
+function buildReserveStockRpcArgs(payload: Record<string, unknown>): Record<string, unknown> {
+  if ('p_lock_token' in payload) {
+    return payload;
+  }
+  return {
+    p_household_id: payload.householdId ?? payload.household_id,
+    p_stock_lot_id: payload.stockLotId ?? payload.stock_lot_id,
+    p_meal_plan_id: payload.mealPlanId ?? payload.meal_plan_id,
+    p_dog_id: payload.dogId ?? payload.dog_id,
+    p_grams: payload.reservedGrams ?? payload.reserved_grams ?? payload.grams,
+    p_lock_token: payload.lockToken ?? payload.lock_token,
+    p_expires_at: payload.expiresAt ?? payload.expires_at,
+  };
+}
+
+function buildReleasePlanRpcArgs(payload: Record<string, unknown>): Record<string, unknown> {
+  if ('p_meal_plan_id' in payload) {
+    return payload;
+  }
+  return {
+    p_household_id: payload.householdId ?? payload.household_id,
+    p_meal_plan_id: payload.mealPlanId ?? payload.meal_plan_id,
+  };
+}
+
+// We build a cloud delivery courier bound to a Supabase client so both production sync and unit tests share one exact path.
+export function createSupabaseSyncTransport(client: SupabaseClient): SyncTransportFn {
+  return async (item: SyncQueueItem): Promise<void> => {
+    const payload = JSON.parse(item.payloadJson) as Record<string, unknown>;
+
+    if (item.operation === 'FEEDING_WITH_STOCK') {
+      const { error } = await client.rpc('apply_feeding_with_stock_deduction', payload);
+      if (error) {
+        throw new Error(error.message);
+      }
+      return;
+    }
+
+    if (item.operation === 'RESERVE_STOCK') {
+      const { error } = await client.rpc(
+        'reserve_stock_for_plan',
+        buildReserveStockRpcArgs(payload),
+      );
+      if (error) {
+        throw new Error(error.message);
+      }
+      return;
+    }
+
+    if (item.operation === 'RELEASE_PLAN_RESERVATIONS') {
+      const { error } = await client.rpc(
+        'release_plan_reservations',
+        buildReleasePlanRpcArgs(payload),
+      );
+      if (error) {
+        throw new Error(error.message);
+      }
+      return;
+    }
+
+    if (item.operation === 'DELETE') {
+      const { error } = await client.from(item.entityTable).delete().eq('id', item.entityId);
+      if (error) {
+        throw new Error(error.message);
+      }
+      return;
+    }
+
+    const serialized = serializePayloadForPostgres(payload, item.entityTable);
+    const { error } = await client.from(item.entityTable).upsert(serialized);
+    if (error) {
+      throw new Error(error.message);
+    }
+  };
+}
+
 // Default cloud transport pushes queued mutations safely to Supabase when online and configured.
 async function defaultSupabaseTransport(item: SyncQueueItem): Promise<void> {
   const client = getSupabaseClient();
@@ -32,27 +160,75 @@ async function defaultSupabaseTransport(item: SyncQueueItem): Promise<void> {
     throw new Error('SUPABASE_NOT_CONFIGURED');
   }
 
-  const payload = JSON.parse(item.payloadJson) as Record<string, unknown>;
+  await createSupabaseSyncTransport(client)(item);
+}
+
+// We stamp the matching local vault record as SYNCED right after cloud delivery so 90-day housekeeping can safely trim old history.
+async function markLocalEntitySynced(db: BarfiqDatabase, item: SyncQueueItem): Promise<void> {
+  if (item.operation === 'DELETE') {
+    return;
+  }
+
+  if (item.operation === 'RELEASE_PLAN_RESERVATIONS') {
+    const released = await db.stockReservations
+      .where('mealPlanId')
+      .equals(item.entityId)
+      .filter((r) => r.status === 'RELEASED' && r.syncStatus !== 'SYNCED')
+      .toArray();
+    for (const row of released) {
+      await db.stockReservations.update(row.id, { syncStatus: 'SYNCED' });
+    }
+    return;
+  }
 
   if (item.operation === 'FEEDING_WITH_STOCK') {
-    const { error } = await client.rpc('apply_feeding_with_stock_deduction', payload);
-    if (error) {
-      throw new Error(error.message);
+    const tx = await db.stockTransactions
+      .where('idempotencyKey')
+      .equals(item.idempotencyKey)
+      .first();
+    if (tx) {
+      await db.stockTransactions.update(tx.id, { syncStatus: 'SYNCED' });
     }
     return;
   }
 
-  if (item.operation === 'DELETE') {
-    const { error } = await client.from(item.entityTable).delete().eq('id', item.entityId);
-    if (error) {
-      throw new Error(error.message);
-    }
-    return;
+  const tableMap: Record<string, { update: (id: string, changes: { syncStatus: 'SYNCED' }) => Promise<number> }> = {
+    user_legal_consents: db.userLegalConsents,
+    households: db.households,
+    household_members: db.householdMembers,
+    invitations: db.invitations,
+    dogs: db.dogs,
+    dog_profile_versions: db.dogProfileVersions,
+    dog_restrictions: db.dogRestrictions,
+    catalog_items: db.catalogItems,
+    community_verifications: db.communityVerifications,
+    composition_reports: db.compositionReports,
+    recipes: db.recipes,
+    recipe_versions: db.recipeVersions,
+    meal_plans: db.mealPlans,
+    feeding_events: db.feedingEvents,
+    feeding_snapshots: db.feedingSnapshots,
+    storage_locations: db.storageLocations,
+    stock_lots: db.stockLots,
+    stock_reservations: db.stockReservations,
+    stock_transactions: db.stockTransactions,
+    shopping_lists: db.shoppingLists,
+    shopping_items: db.shoppingItems,
+    weight_records: db.weightRecords,
+    health_events: db.healthEvents,
+  };
+
+  const targetTable = tableMap[item.entityTable];
+  if (targetTable) {
+    await targetTable.update(item.entityId, { syncStatus: 'SYNCED' });
   }
 
-  const { error } = await client.from(item.entityTable).upsert(payload);
-  if (error) {
-    throw new Error(error.message);
+  // Feeding snapshots travel with their parent feeding event, so we mark the paired snapshot SYNCED too.
+  if (item.entityTable === 'feeding_events') {
+    const snap = await db.feedingSnapshots.where('feedingEventId').equals(item.entityId).first();
+    if (snap && snap.syncStatus !== 'SYNCED') {
+      await db.feedingSnapshots.update(snap.id, { syncStatus: 'SYNCED' });
+    }
   }
 }
 
@@ -68,6 +244,7 @@ export async function flushSyncQueue(
   for (const item of queued) {
     try {
       await transport(item);
+      await markLocalEntitySynced(db, item);
       await db.syncQueue.delete(item.id);
       syncedCount += 1;
     } catch (err) {

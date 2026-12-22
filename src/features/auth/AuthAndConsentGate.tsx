@@ -9,8 +9,15 @@ import { LEGAL_CONSENT_VERSION } from '../../types/domain';
 
 export function AuthAndConsentGate() {
   const { t } = useTranslation();
-  const { currentUser, hasConsent, signInLocal, acceptConsentNow, locale, setLocale } =
-    useAppContext();
+  const {
+    currentUser,
+    hasConsent,
+    signInLocal,
+    signInExternal,
+    acceptConsentNow,
+    locale,
+    setLocale,
+  } = useAppContext();
 
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [email, setEmail] = useState('');
@@ -45,15 +52,36 @@ export function AuthAndConsentGate() {
           });
           if (signUpErr) throw signUpErr;
           if (data.user) {
-            await signInLocal(email.trim(), displayName.trim() || email.split('@')[0]);
+            await signInExternal({
+              id: data.user.id,
+              email: data.user.email ?? email.trim(),
+              displayName: displayName.trim() || (data.user.email ?? email.trim()).split('@')[0],
+              createdAt: data.user.created_at,
+            });
           }
         } else {
-          const { error: signInErr } = await client.auth.signInWithPassword({
+          const { data, error: signInErr } = await client.auth.signInWithPassword({
             email: email.trim(),
             password,
           });
           if (signInErr) throw signInErr;
-          await signInLocal(email.trim(), displayName.trim() || email.split('@')[0]);
+          if (data.user) {
+            const metaDisplayName =
+              typeof data.user.user_metadata?.display_name === 'string'
+                ? data.user.user_metadata.display_name
+                : typeof data.user.user_metadata?.full_name === 'string'
+                  ? data.user.user_metadata.full_name
+                  : '';
+            await signInExternal({
+              id: data.user.id,
+              email: data.user.email ?? email.trim(),
+              displayName:
+                displayName.trim() ||
+                metaDisplayName ||
+                (data.user.email ?? email.trim()).split('@')[0],
+              createdAt: data.user.created_at,
+            });
+          }
         }
       } else {
         await signInLocal(email.trim(), displayName.trim() || email.split('@')[0]);

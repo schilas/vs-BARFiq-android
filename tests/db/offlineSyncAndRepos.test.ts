@@ -3,7 +3,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createBarfiqDatabase, type BarfiqDatabase } from '../../src/db/barfiqDb';
 import { BarfiqRepository } from '../../src/db/repositories';
-import { flushSyncQueue, pruneHistoricalLocalCache } from '../../src/db/syncEngine';
+import {
+  createSupabaseSyncTransport,
+  flushSyncQueue,
+  pruneHistoricalLocalCache,
+  serializePayloadForPostgres,
+} from '../../src/db/syncEngine';
 import { LEGAL_CONSENT_VERSION } from '../../src/types/domain';
 
 describe('Offline-first Dexie repository, idempotent queue, and 90-day sync policy', () => {
@@ -117,7 +122,10 @@ describe('Offline-first Dexie repository, idempotent queue, and 90-day sync poli
       expiresAt: '2027-01-15T00:00:00Z',
     });
 
-    const { plan } = await repo.generateAndSaveWeeklyPlan(owner.id, dog.id, '2026-12-03', 7);
+    const futureStartDate = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    const { plan } = await repo.generateAndSaveWeeklyPlan(owner.id, dog.id, futureStartDate, 7);
     expect(plan.status).toBe('ACTIVE');
 
     // Log offline feeding with fixed clientOperationId; replaying it twice MUST NOT double-deduct stock!
@@ -506,5 +514,180 @@ describe('Offline-first Dexie repository, idempotent queue, and 90-day sync poli
       .filter((r) => r.mealPlanId === planB.plan.id)
       .reduce((s, r) => s + r.reservedGrams, 0);
     expect(beefAvailability.availableGrams).toBeCloseTo(500 - planBReserved, 1);
+
+    // Optimizing Dog B's plan must respect stock-only rules and keep reservations within 500g.
+    const optimizedB = await repo.optimizeExistingPlan(owner.id, planB.plan.id);
+    for (const item of optimizedB.flatMap((m) => m.items)) {
+      expect(item.refKind).toBe('STOCK_LOT');
+      expect(item.refId).toBe(beefLot.id);
+    }
+    const postOptLocks = await db.stockReservations
+      .where('stockLotId')
+      .equals(beefLot.id)
+      .filter((r) => r.status === 'ACTIVE')
+      .toArray();
+    const postOptTotal = postOptLocks.reduce((sum, r) => sum + r.reservedGrams, 0);
+    expect(postOptTotal).toBeLessThanOrEqual(500);
+  });
+
+  it('generates zero fabricated meal items and zero reservations when household stock is empty', async () => {
+    const owner = await repo.registerLocalUser('empty-stock@barfiq.cz', 'Karel');
+    await repo.acceptLegalConsent(owner.id, 'cs');
+    const hh = await repo.createHousehold(owner, 'PrazdnySklad');
+    const dog = await repo.createDog(owner.id, {
+      householdId: hh.id,
+      name: 'Ben',
+      breedId: 'breed-border-collie',
+      sex: 'MALE',
+      birthDate: '2023-01-01',
+      isNeutered: false,
+      currentWeightKg: 20,
+      targetWeightKg: 20,
+      lifeStage: 'ADULT',
+      activityLevel: 'NORMAL',
+      bcs: 5,
+      mcs: 'NORMAL',
+      mealsPerDay: 2,
+    });
+
+    const result = await repo.generateAndSaveWeeklyPlan(owner.id, dog.id, '2026-12-08', 7);
+    expect(result.meals.flatMap((m) => m.items)).toHaveLength(0);
+    expect(result.reservations).toHaveLength(0);
+    expect(result.stockShortfallGrams).toBeGreaterThan(0);
+  });
+
+  it('serializes camelCase sync payloads to snake_case, dispatches reservation RPCs, and marks local records SYNCED for 90-day pruning (P0.1)', async () => {
+    // 1. Deterministic camelCase -> snake_case serialization and local-only field stripping.
+    const serializedDog = serializePayloadForPostgres(
+      {
+        id: 'dog-1',
+        householdId: 'hh-1',
+        currentWeightKg: 21.5,
+        mealSlotRoutines: [{ slotNumber: 1, name: 'Rano', allowedCategories: ['MUSCLE_MEAT'] }],
+        photoDataUrl: 'data:image/webp;base64,AAA',
+        photoStoragePath: 'hh-1/dog-1.webp',
+        syncStatus: 'PENDING_UPLOAD',
+      },
+      'dogs',
+    );
+    expect(serializedDog).toEqual({
+      id: 'dog-1',
+      household_id: 'hh-1',
+      current_weight_kg: 21.5,
+      meal_slot_routines_json: [{ slotNumber: 1, name: 'Rano', allowedCategories: ['MUSCLE_MEAT'] }],
+      photo_storage_path: 'hh-1/dog-1.webp',
+    });
+
+    // 2. Plan generation & optimization enqueue reservation RPCs into syncQueue.
+    const owner = await repo.registerLocalUser('sync-p01@barfiq.cz', 'SyncOwner');
+    await repo.acceptLegalConsent(owner.id, 'cs');
+    const hh = await repo.createHousehold(owner, 'SyncDomov');
+    const dog = await repo.createDog(owner.id, {
+      householdId: hh.id,
+      name: 'Baryk',
+      breedId: 'breed-border-collie',
+      sex: 'MALE',
+      birthDate: '2023-01-01',
+      isNeutered: false,
+      currentWeightKg: 20,
+      targetWeightKg: 20,
+      lifeStage: 'ADULT',
+      activityLevel: 'NORMAL',
+      bcs: 5,
+      mcs: 'NORMAL',
+      mealsPerDay: 2,
+    });
+    const freezer = (await db.storageLocations.where('householdId').equals(hh.id).toArray()).find(
+      (l) => l.locationType === 'FREEZER',
+    )!;
+    const lot = await repo.addStockLot(owner.id, {
+      householdId: hh.id,
+      storageLocationId: freezer.id,
+      locationType: 'FREEZER',
+      refKind: 'INGREDIENT',
+      refId: 'ing-beef-chuck',
+      label: 'Hovezi',
+      batchCode: 'SYNC-1',
+      initialGrams: 1000,
+      initialPortions: 4,
+      preparedAt: '2026-06-01T00:00:00Z',
+      expiresAt: '2027-01-20T00:00:00Z',
+    });
+
+    const generated = await repo.generateAndSaveWeeklyPlan(owner.id, dog.id, '2026-12-08', 2);
+    expect(generated.reservations.length).toBeGreaterThan(0);
+
+    const queueAfterGen = await db.syncQueue.toArray();
+    expect(queueAfterGen.some((q) => q.operation === 'RESERVE_STOCK')).toBe(true);
+
+    await repo.optimizeExistingPlan(owner.id, generated.plan.id);
+    const queueAfterOpt = await db.syncQueue.toArray();
+    expect(queueAfterOpt.some((q) => q.operation === 'RELEASE_PLAN_RESERVATIONS')).toBe(true);
+
+    // Log an old (>90d) feeding event so we can prove flushSyncQueue marks it SYNCED and pruneHistoricalLocalCache prunes it.
+    const oldFeed = await repo.logFeedingEvent(owner.id, {
+      householdId: hh.id,
+      dogId: dog.id,
+      fedAt: '2026-07-01T08:00:00Z',
+      items: [
+        {
+          refKind: 'STOCK_LOT',
+          refId: lot.id,
+          label: lot.label,
+          grams: 200,
+          stockLotId: lot.id,
+        },
+      ],
+      notes: 'Stare krmeni',
+      hadSafetyOverride: false,
+    });
+    expect((await db.feedingEvents.get(oldFeed.event.id))!.syncStatus).toBe('PENDING_UPLOAD');
+
+    // 3. Verify createSupabaseSyncTransport dispatches snake_case upserts and reservation RPCs.
+    const rpcCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
+    const upsertCalls: Array<{ table: string; payload: Record<string, unknown> }> = [];
+    const fakeSupabase = {
+      rpc: async (fn: string, args: Record<string, unknown>) => {
+        rpcCalls.push({ fn, args });
+        return { error: null };
+      },
+      from: (table: string) => ({
+        upsert: async (payload: Record<string, unknown>) => {
+          upsertCalls.push({ table, payload });
+          return { error: null };
+        },
+        delete: () => ({
+          eq: async () => ({ error: null }),
+        }),
+      }),
+    };
+
+    const transport = createSupabaseSyncTransport(fakeSupabase as never);
+    const flushRes = await flushSyncQueue(db, transport);
+    expect(flushRes.failedCount).toBe(0);
+    expect(flushRes.remainingQueueCount).toBe(0);
+
+    expect(rpcCalls.some((c) => c.fn === 'reserve_stock_for_plan' && 'p_lock_token' in c.args)).toBe(true);
+    expect(rpcCalls.some((c) => c.fn === 'release_plan_reservations' && 'p_meal_plan_id' in c.args)).toBe(true);
+    expect(rpcCalls.some((c) => c.fn === 'apply_feeding_with_stock_deduction')).toBe(true);
+
+    // Every upsert payload must use snake_case keys and omit local-only syncStatus.
+    expect(upsertCalls.length).toBeGreaterThan(0);
+    for (const call of upsertCalls) {
+      expect('syncStatus' in call.payload).toBe(false);
+      expect('sync_status' in call.payload).toBe(false);
+      for (const key of Object.keys(call.payload)) {
+        expect(key).toBe(key.toLowerCase());
+      }
+    }
+
+    // 4. Local Dexie records must now be marked SYNCED so >90d pruning removes the old feeding event.
+    expect((await db.feedingEvents.get(oldFeed.event.id))!.syncStatus).toBe('SYNCED');
+    expect((await db.feedingSnapshots.get(oldFeed.snapshot.id))!.syncStatus).toBe('SYNCED');
+    expect((await db.dogs.get(dog.id))!.syncStatus).toBe('SYNCED');
+
+    const pruned = await pruneHistoricalLocalCache(db, '2026-12-22T12:00:00Z');
+    expect(pruned.prunedFeedingEvents).toBe(1);
+    expect(await db.feedingEvents.get(oldFeed.event.id)).toBeUndefined();
   });
 });

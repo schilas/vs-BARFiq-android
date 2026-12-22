@@ -78,7 +78,7 @@ export type LifeStage =
   | 'PREGNANT_LACTATING';
 export type ActivityLevel = 'LOW' | 'NORMAL' | 'HIGH' | 'WORKING_SPORT';
 export type MuscleConditionScore = 'NORMAL' | 'MILD_LOSS' | 'MODERATE_LOSS' | 'SEVERE_LOSS';
-export type DietStyle = 'BARF_CLASSIC' | 'PREY_80_10_10' | 'MONOPROTEIN';
+export type DietStyle = 'BARF_CLASSIC' | 'PREY_80_10_10' | 'MONOPROTEIN' | 'CUSTOM';
 
 // We let owners customize which raw food groups go into each daily feeding time (for example, morning bones and evening muscle).
 export interface MealSlotRoutine {
@@ -120,6 +120,12 @@ export interface Dog {
   dietStyle?: DietStyle;
   monoproteinSource?: AllergenGroupKey | null;
   mealSlotRoutines?: MealSlotRoutine[];
+  customMusclePct?: number | null;
+  customBonePct?: number | null;
+  customLiverPct?: number | null;
+  customSecretingOrganPct?: number | null;
+  customPlantPct?: number | null;
+  customDailyKcalOverride?: number | null;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -145,6 +151,12 @@ export interface DogProfileVersion {
   dietStyle?: DietStyle;
   monoproteinSource?: AllergenGroupKey | null;
   mealSlotRoutines?: MealSlotRoutine[];
+  customMusclePct?: number | null;
+  customBonePct?: number | null;
+  customLiverPct?: number | null;
+  customSecretingOrganPct?: number | null;
+  customPlantPct?: number | null;
+  customDailyKcalOverride?: number | null;
   recordedAt: string;
   syncStatus: SyncStatus;
 }
@@ -657,7 +669,12 @@ export interface SyncQueueItem {
   idempotencyKey: string;
   entityTable: string;
   entityId: string;
-  operation: 'UPSERT' | 'DELETE' | 'FEEDING_WITH_STOCK';
+  operation:
+    | 'UPSERT'
+    | 'DELETE'
+    | 'FEEDING_WITH_STOCK'
+    | 'RESERVE_STOCK'
+    | 'RELEASE_PLAN_RESERVATIONS';
   payloadJson: string;
   createdAt: string;
   attempts: number;

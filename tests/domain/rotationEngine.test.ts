@@ -13,7 +13,7 @@ import {
   rankCandidatesByRotation,
   scoreIngredientRotationPenalty,
 } from '../../src/domain/rotationEngine';
-import type { Dog, FeedingSnapshot } from '../../src/types/domain';
+import type { Dog, FeedingSnapshot, StockLot } from '../../src/types/domain';
 
 const ctx: EligibilityCatalogContext = {
   ingredientsById: Object.fromEntries(SEED_INGREDIENTS.map((i) => [i.id, i])),
@@ -123,7 +123,36 @@ describe('rotationEngine deterministic 1-5 day variety penalties', () => {
     expect(ranked[ranked.length - 1].id).toBe('ing-beef-chuck');
   });
 
-  it('forces the weekly meal planner to avoid proteins fed yesterday and rotate across multiple proteins', () => {
+  it('forces the weekly meal planner to avoid proteins fed yesterday and rotate across multiple stocked proteins', () => {
+    const stockedProteins: StockLot[] = [
+      'ing-beef-chuck',
+      'ing-lamb-shoulder',
+      'ing-duck-breast',
+      'ing-rabbit-muscle',
+    ].map((refId, idx) => ({
+      id: `lot-rot-${idx}`,
+      householdId: sampleDog.householdId,
+      storageLocationId: 'loc-freezer',
+      locationType: 'FREEZER',
+      refKind: 'INGREDIENT',
+      refId,
+      label: `Stock ${refId}`,
+      batchCode: `ROT-${idx}`,
+      initialGrams: 2000,
+      remainingGrams: 2000,
+      initialPortions: 8,
+      remainingPortions: 8,
+      preparedAt: '2026-12-01T00:00:00Z',
+      expiresAt: '2027-02-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+      version: 1,
+      syncStatus: 'SYNCED',
+    }));
+    const rotCtx: EligibilityCatalogContext = {
+      ...ctx,
+      stockLotsById: Object.fromEntries(stockedProteins.map((l) => [l.id, l])),
+    };
+
     const recentSnapshots = [
       makeSnapshot('s-yest', '2026-12-06T18:00:00Z', 'ing-beef-chuck', 300),
       makeSnapshot('s-2d', '2026-12-05T18:00:00Z', 'ing-beef-heart', 300),
@@ -133,19 +162,24 @@ describe('rotationEngine deterministic 1-5 day variety penalties', () => {
       dog: sampleDog,
       targets,
       restrictions: [],
-      stockLots: [],
+      stockLots: stockedProteins,
       recentSnapshots,
-      ctx,
+      ctx: rotCtx,
       startDate: '2026-12-07',
       days: 5,
       planId: 'plan-rot',
     });
 
-    // Day 1 morning muscle meat MUST NOT repeat BEEF when fresh safe alternatives exist!
+    const resolveIng = (refId: string) => {
+      const lot = rotCtx.stockLotsById[refId];
+      return lot ? rotCtx.ingredientsById[lot.refId] : rotCtx.ingredientsById[refId];
+    };
+
+    // Day 1 morning muscle meat MUST NOT repeat BEEF when fresh safe stocked alternatives exist!
     const day1MuscleItems = result.meals
       .filter((m) => m.plannedDate === '2026-12-07')
       .flatMap((m) => m.items)
-      .map((i) => ctx.ingredientsById[i.refId])
+      .map((i) => resolveIng(i.refId))
       .filter((ing) => ing && ing.category === 'MUSCLE_MEAT');
 
     expect(day1MuscleItems.length).toBeGreaterThan(0);
@@ -153,11 +187,11 @@ describe('rotationEngine deterministic 1-5 day variety penalties', () => {
       expect(ing.allergenGroups).not.toContain('BEEF');
     }
 
-    // Across 5 planned days, multiple distinct animal protein families must appear.
+    // Across 5 planned days, multiple distinct stocked animal protein families must appear.
     const muscleProteins = new Set(
       result.meals
         .flatMap((m) => m.items)
-        .map((i) => ctx.ingredientsById[i.refId])
+        .map((i) => resolveIng(i.refId))
         .filter((ing) => ing && ing.category === 'MUSCLE_MEAT')
         .flatMap((ing) => ing.allergenGroups),
     );

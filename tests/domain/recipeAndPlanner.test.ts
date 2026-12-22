@@ -18,7 +18,13 @@ import {
   evaluateStockAlerts,
   sortLotsFefo,
 } from '../../src/domain/recipeBatching';
-import type { Dog, DogRestriction, RecipeVersion, StockLot } from '../../src/types/domain';
+import type {
+  Dog,
+  DogRestriction,
+  RecipeVersion,
+  StockLot,
+  StockReservation,
+} from '../../src/types/domain';
 
 function makeContext(stockLots: StockLot[] = []): EligibilityCatalogContext {
   return {
@@ -281,8 +287,27 @@ describe('mealPlanner strict safety and determinism (DoD #3)', () => {
     }
   });
 
-  it('optimizes an existing draft plan by replacing unsafe items with safe alternatives', () => {
-    const ctx = makeContext();
+  it('optimizes an existing draft plan by replacing unsafe items with safe stocked alternatives', () => {
+    const safeBeefLot: StockLot = {
+      id: 'lot-beef-opt',
+      householdId: sampleDog.householdId,
+      storageLocationId: 'loc-f',
+      locationType: 'FREEZER',
+      refKind: 'INGREDIENT',
+      refId: 'ing-beef-chuck',
+      label: 'Beef Chuck Freezer',
+      batchCode: 'OPT-1',
+      initialGrams: 1000,
+      remainingGrams: 1000,
+      initialPortions: 4,
+      remainingPortions: 4,
+      preparedAt: '2026-12-01T00:00:00Z',
+      expiresAt: '2027-01-20T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+      version: 1,
+      syncStatus: 'SYNCED',
+    };
+    const ctx = makeContext([safeBeefLot]);
     const restrictions: DogRestriction[] = [
       {
         id: 'r-poultry',
@@ -325,7 +350,7 @@ describe('mealPlanner strict safety and determinism (DoD #3)', () => {
       dog: sampleDog,
       targets,
       restrictions,
-      stockLots: [],
+      stockLots: [safeBeefLot],
       ctx,
       startDate: '2026-12-03',
       days: 1,
@@ -333,16 +358,135 @@ describe('mealPlanner strict safety and determinism (DoD #3)', () => {
     });
 
     expect(optimized[0].needsReview).toBe(false);
+    expect(optimized[0].items.length).toBeGreaterThan(0);
     for (const item of optimized[0].items) {
+      expect(item.refKind).toBe('STOCK_LOT');
+      expect(item.refId).toBe(safeBeefLot.id);
       const verdict = checkEligibility(item.refKind, item.refId, restrictions, ctx);
       expect(verdict.status).toBe('SUITABLE');
     }
   });
 
-  it('enforces PREY 80/10/10, Monoprotein filtering, and custom meal slot routines (Morning=Bones, Evening=Muscle)', () => {
-    const ctx = makeContext();
+  it('enforces PREY 80/10/10, Monoprotein filtering, and custom meal slot routines (Morning=Bones, Evening=Muscle) strictly from stock', () => {
+    const stockLots: StockLot[] = [
+      {
+        id: 'lot-lamb-ribs',
+        householdId: sampleDog.householdId,
+        storageLocationId: 'loc-f',
+        locationType: 'FREEZER',
+        refKind: 'INGREDIENT',
+        refId: 'ing-lamb-ribs',
+        label: 'Lamb ribs stock',
+        batchCode: 'S-1',
+        initialGrams: 3000,
+        remainingGrams: 3000,
+        initialPortions: 10,
+        remainingPortions: 10,
+        preparedAt: '2026-12-01T00:00:00Z',
+        expiresAt: '2027-02-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+        version: 1,
+        syncStatus: 'SYNCED',
+      },
+      {
+        id: 'lot-lamb-shoulder',
+        householdId: sampleDog.householdId,
+        storageLocationId: 'loc-f',
+        locationType: 'FREEZER',
+        refKind: 'INGREDIENT',
+        refId: 'ing-lamb-shoulder',
+        label: 'Lamb shoulder stock',
+        batchCode: 'S-2',
+        initialGrams: 3000,
+        remainingGrams: 3000,
+        initialPortions: 10,
+        remainingPortions: 10,
+        preparedAt: '2026-12-01T00:00:00Z',
+        expiresAt: '2027-02-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+        version: 1,
+        syncStatus: 'SYNCED',
+      },
+      {
+        id: 'lot-beef-chuck',
+        householdId: sampleDog.householdId,
+        storageLocationId: 'loc-f',
+        locationType: 'FREEZER',
+        refKind: 'INGREDIENT',
+        refId: 'ing-beef-chuck',
+        label: 'Beef chuck stock',
+        batchCode: 'S-3',
+        initialGrams: 3000,
+        remainingGrams: 3000,
+        initialPortions: 10,
+        remainingPortions: 10,
+        preparedAt: '2026-12-01T00:00:00Z',
+        expiresAt: '2027-02-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+        version: 1,
+        syncStatus: 'SYNCED',
+      },
+      {
+        id: 'lot-beef-liver',
+        householdId: sampleDog.householdId,
+        storageLocationId: 'loc-f',
+        locationType: 'FREEZER',
+        refKind: 'INGREDIENT',
+        refId: 'ing-beef-liver',
+        label: 'Beef liver stock',
+        batchCode: 'S-4',
+        initialGrams: 1000,
+        remainingGrams: 1000,
+        initialPortions: 10,
+        remainingPortions: 10,
+        preparedAt: '2026-12-01T00:00:00Z',
+        expiresAt: '2027-02-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+        version: 1,
+        syncStatus: 'SYNCED',
+      },
+      {
+        id: 'lot-beef-kidney',
+        householdId: sampleDog.householdId,
+        storageLocationId: 'loc-f',
+        locationType: 'FREEZER',
+        refKind: 'INGREDIENT',
+        refId: 'ing-beef-kidney',
+        label: 'Beef kidney stock',
+        batchCode: 'S-5',
+        initialGrams: 1000,
+        remainingGrams: 1000,
+        initialPortions: 10,
+        remainingPortions: 10,
+        preparedAt: '2026-12-01T00:00:00Z',
+        expiresAt: '2027-02-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+        version: 1,
+        syncStatus: 'SYNCED',
+      },
+      {
+        id: 'lot-carrot',
+        householdId: sampleDog.householdId,
+        storageLocationId: 'loc-r',
+        locationType: 'FRIDGE',
+        refKind: 'INGREDIENT',
+        refId: 'ing-carrot',
+        label: 'Carrot stock',
+        batchCode: 'S-6',
+        initialGrams: 1000,
+        remainingGrams: 1000,
+        initialPortions: 10,
+        remainingPortions: 10,
+        preparedAt: '2026-12-01T00:00:00Z',
+        expiresAt: '2027-02-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+        version: 1,
+        syncStatus: 'SYNCED',
+      },
+    ];
+    const ctx = makeContext(stockLots);
 
-    // 1. Custom meal slot routines + PREY 80/10/10: Morning gets ONLY bones, Evening gets ONLY muscle + organs, zero plants!
+    // 1. Custom meal slot routines + PREY 80/10/10: Morning gets ONLY stocked bones, Evening gets ONLY stocked muscle + organs, zero plants!
     const preyDog: Dog = {
       ...sampleDog,
       dietStyle: 'PREY_80_10_10',
@@ -361,7 +505,7 @@ describe('mealPlanner strict safety and determinism (DoD #3)', () => {
       dog: preyDog,
       targets: preyTargets,
       restrictions: [],
-      stockLots: [],
+      stockLots,
       ctx,
       startDate: '2026-12-07',
       days: 3,
@@ -376,7 +520,9 @@ describe('mealPlanner strict safety and determinism (DoD #3)', () => {
       expect(m.slotName).toBe('Morning Bones');
       expect(m.items.length).toBeGreaterThan(0);
       for (const item of m.items) {
-        const ing = ctx.ingredientsById[item.refId];
+        expect(item.refKind).toBe('STOCK_LOT');
+        const lot = ctx.stockLotsById[item.refId];
+        const ing = ctx.ingredientsById[lot.refId];
         expect(ing.category).toBe('RAW_MEATY_BONE');
       }
     }
@@ -384,13 +530,15 @@ describe('mealPlanner strict safety and determinism (DoD #3)', () => {
       expect(m.slotName).toBe('Evening Muscle & Organs');
       expect(m.items.length).toBeGreaterThan(0);
       for (const item of m.items) {
-        const ing = ctx.ingredientsById[item.refId];
+        expect(item.refKind).toBe('STOCK_LOT');
+        const lot = ctx.stockLotsById[item.refId];
+        const ing = ctx.ingredientsById[lot.refId];
         expect(['MUSCLE_MEAT', 'LIVER', 'SECRETING_ORGAN']).toContain(ing.category);
         expect(['VEGETABLE', 'FRUIT', 'DAIRY_FERMENTED']).not.toContain(ing.category);
       }
     }
 
-    // 2. Monoprotein mode (LAMB): every animal-derived item MUST belong exclusively to LAMB!
+    // 2. Monoprotein mode (LAMB): every animal-derived stocked item MUST belong exclusively to LAMB!
     const monoDog: Dog = {
       ...sampleDog,
       dietStyle: 'MONOPROTEIN',
@@ -402,7 +550,7 @@ describe('mealPlanner strict safety and determinism (DoD #3)', () => {
       dog: monoDog,
       targets: monoTargets,
       restrictions: [],
-      stockLots: [],
+      stockLots,
       ctx,
       startDate: '2026-12-07',
       days: 3,
@@ -410,13 +558,287 @@ describe('mealPlanner strict safety and determinism (DoD #3)', () => {
     });
 
     expect(monoPlan.meals.length).toBe(6);
-    for (const meal of monoPlan.meals) {
-      for (const item of meal.items) {
-        const ing = ctx.ingredientsById[item.refId];
-        if (ing && ing.allergenGroups.length > 0) {
-          expect(ing.allergenGroups).toContain('LAMB');
-        }
+    const monoItems = monoPlan.meals.flatMap((m) => m.items);
+    expect(monoItems.length).toBeGreaterThan(0);
+    for (const item of monoItems) {
+      expect(item.refKind).toBe('STOCK_LOT');
+      const lot = ctx.stockLotsById[item.refId];
+      const ing = ctx.ingredientsById[lot.refId];
+      if (ing && ing.allergenGroups.length > 0) {
+        expect(ing.allergenGroups).toContain('LAMB');
       }
     }
+  });
+});
+
+describe('mealPlanner strict stock-only invariants', () => {
+  const makeLot = (
+    id: string,
+    refId: string,
+    remainingGrams: number,
+    overrides: Partial<StockLot> = {},
+  ): StockLot => ({
+    id,
+    householdId: sampleDog.householdId,
+    storageLocationId: 'loc-freezer',
+    locationType: 'FREEZER',
+    refKind: 'INGREDIENT',
+    refId,
+    label: `Stock ${refId}`,
+    batchCode: `B-${id}`,
+    initialGrams: remainingGrams,
+    remainingGrams,
+    initialPortions: Math.max(1, Math.round(remainingGrams / 200)),
+    remainingPortions: Math.max(1, Math.round(remainingGrams / 200)),
+    preparedAt: '2026-12-01T00:00:00Z',
+    expiresAt: '2027-01-30T00:00:00Z',
+    updatedAt: '2026-12-01T00:00:00Z',
+    version: 1,
+    syncStatus: 'SYNCED',
+    ...overrides,
+  });
+
+  it('uses ONLY stocked active-household lots when stocked and unstocked catalog items are both present (standard & custom routines)', () => {
+    const beefLot = makeLot('lot-beef-only', 'ing-beef-chuck', 800);
+    const otherHouseholdLot = makeLot('lot-other-hh', 'ing-lamb-shoulder', 2000, {
+      householdId: 'hh-other',
+    });
+    const stockLots = [beefLot, otherHouseholdLot];
+    const ctx = makeContext(stockLots);
+    const targets = calculateDogNutritionalNeeds(sampleDog, '2026-12-07');
+
+    // Standard slots
+    const stdPlan = generateWeeklyPlan({
+      dog: sampleDog,
+      targets,
+      restrictions: [],
+      stockLots,
+      ctx,
+      startDate: '2026-12-07',
+      days: 3,
+      planId: 'plan-stock-only-std',
+    });
+
+    const stdItems = stdPlan.meals.flatMap((m) => m.items);
+    expect(stdItems.length).toBeGreaterThan(0);
+    for (const item of stdItems) {
+      expect(item.refKind).toBe('STOCK_LOT');
+      expect(item.refId).toBe(beefLot.id);
+    }
+
+    // Custom meal slot routines (must NOT inject unstocked eggshell, veggies, fruits, or dairy)
+    const routineDog: Dog = {
+      ...sampleDog,
+      mealSlotRoutines: [
+        { slotNumber: 1, name: 'Bones & Veg', allowedCategories: ['RAW_MEATY_BONE', 'VEGETABLE', 'FRUIT', 'DAIRY_FERMENTED'] },
+        { slotNumber: 2, name: 'Muscle', allowedCategories: ['MUSCLE_MEAT', 'LIVER', 'SECRETING_ORGAN'] },
+      ],
+    };
+    const customPlan = generateWeeklyPlan({
+      dog: routineDog,
+      targets,
+      restrictions: [],
+      stockLots,
+      ctx,
+      startDate: '2026-12-07',
+      days: 3,
+      planId: 'plan-stock-only-custom',
+    });
+
+    const customItems = customPlan.meals.flatMap((m) => m.items);
+    expect(customItems.length).toBeGreaterThan(0);
+    for (const item of customItems) {
+      expect(item.refKind).toBe('STOCK_LOT');
+      expect(item.refId).toBe(beefLot.id);
+    }
+  });
+
+  it('enforces allocatedGrams <= unreservedGrams with zero unstocked fallback when stock is insufficient', () => {
+    const smallBeefLot = makeLot('lot-small-beef', 'ing-beef-chuck', 220);
+    const smallBoneLot = makeLot('lot-small-bone', 'ing-lamb-ribs', 80);
+    const stockLots = [smallBeefLot, smallBoneLot];
+    const ctx = makeContext(stockLots);
+    const targets = calculateDogNutritionalNeeds(sampleDog, '2026-12-07');
+
+    const result = generateWeeklyPlan({
+      dog: sampleDog,
+      targets,
+      restrictions: [],
+      stockLots,
+      ctx,
+      startDate: '2026-12-07',
+      days: 7,
+      planId: 'plan-shortfall',
+    });
+
+    const allocatedByLot = new Map<string, number>();
+    for (const meal of result.meals) {
+      for (const item of meal.items) {
+        expect(item.refKind).toBe('STOCK_LOT');
+        allocatedByLot.set(item.refId, (allocatedByLot.get(item.refId) ?? 0) + item.grams);
+      }
+    }
+
+    expect(allocatedByLot.get(smallBeefLot.id) ?? 0).toBeLessThanOrEqual(220);
+    expect(allocatedByLot.get(smallBoneLot.id) ?? 0).toBeLessThanOrEqual(80);
+    expect(result.reservedAllocations.every((a) => a.grams > 0)).toBe(true);
+  });
+
+  it('excludes stock locked by active reservations from new plans and from optimizeMealPlan', () => {
+    const lockedBeefLot = makeLot('lot-locked-beef', 'ing-beef-chuck', 500);
+    const partialLambLot = makeLot('lot-partial-lamb', 'ing-lamb-shoulder', 400);
+    const stockLots = [lockedBeefLot, partialLambLot];
+    const ctx = makeContext(stockLots);
+    const targets = calculateDogNutritionalNeeds(sampleDog, '2026-12-07');
+
+    const activeReservations: StockReservation[] = [
+      {
+        id: 'res-1',
+        householdId: sampleDog.householdId,
+        stockLotId: lockedBeefLot.id,
+        mealPlanId: 'other-plan',
+        plannedMealId: 'other-meal',
+        dogId: 'other-dog',
+        reservedGrams: 500, // 100% locked
+        status: 'ACTIVE',
+        lockToken: 'lock-1',
+        createdAt: '2026-12-07T00:00:00Z',
+        expiresAt: '2026-12-14T23:59:59Z',
+        syncStatus: 'SYNCED',
+      },
+      {
+        id: 'res-2',
+        householdId: sampleDog.householdId,
+        stockLotId: partialLambLot.id,
+        mealPlanId: 'other-plan',
+        plannedMealId: 'other-meal-2',
+        dogId: 'other-dog',
+        reservedGrams: 300, // Only 100g unreserved
+        status: 'ACTIVE',
+        lockToken: 'lock-2',
+        createdAt: '2026-12-07T00:00:00Z',
+        expiresAt: '2026-12-14T23:59:59Z',
+        syncStatus: 'SYNCED',
+      },
+    ];
+
+    const result = generateWeeklyPlan({
+      dog: sampleDog,
+      targets,
+      restrictions: [],
+      stockLots,
+      activeReservations,
+      ctx,
+      startDate: '2026-12-07',
+      days: 3,
+      planId: 'plan-reserved-check',
+    });
+
+    const allocatedByLot = new Map<string, number>();
+    for (const item of result.meals.flatMap((m) => m.items)) {
+      expect(item.refKind).toBe('STOCK_LOT');
+      allocatedByLot.set(item.refId, (allocatedByLot.get(item.refId) ?? 0) + item.grams);
+    }
+
+    expect(allocatedByLot.get(lockedBeefLot.id) ?? 0).toBe(0);
+    expect(allocatedByLot.get(partialLambLot.id) ?? 0).toBeLessThanOrEqual(100);
+
+    // optimizeMealPlan must also honor activeReservations and never fabricate unstocked items
+    const badDraft = [
+      {
+        id: 'm-opt-1',
+        mealPlanId: 'p-opt',
+        dogId: sampleDog.id,
+        plannedDate: '2026-12-07',
+        mealSlot: 1,
+        items: [
+          {
+            id: 'i-unstocked',
+            refKind: 'INGREDIENT' as const,
+            refId: 'ing-beef-chuck',
+            label: 'Unstocked beef',
+            grams: 250,
+            eligibilityAtPlanTime: 'SUITABLE' as const,
+          },
+        ],
+        needsReview: true,
+        reviewReason: 'Needs stock check',
+      },
+    ];
+
+    const optimized = optimizeMealPlan(badDraft, {
+      dog: sampleDog,
+      targets,
+      restrictions: [],
+      stockLots,
+      activeReservations,
+      ctx,
+      startDate: '2026-12-07',
+      days: 1,
+      planId: 'p-opt',
+    });
+
+    const optAllocated = new Map<string, number>();
+    for (const item of optimized.flatMap((m) => m.items)) {
+      expect(item.refKind).toBe('STOCK_LOT');
+      optAllocated.set(item.refId, (optAllocated.get(item.refId) ?? 0) + item.grams);
+    }
+    expect(optAllocated.get(lockedBeefLot.id) ?? 0).toBe(0);
+    expect(optAllocated.get(partialLambLot.id) ?? 0).toBeLessThanOrEqual(100);
+  });
+
+  it('produces zero fabricated meals and clean empty state when household stock is empty', () => {
+    const ctx = makeContext([]);
+    const targets = calculateDogNutritionalNeeds(sampleDog, '2026-12-07');
+
+    const emptyPlan = generateWeeklyPlan({
+      dog: sampleDog,
+      targets,
+      restrictions: [],
+      stockLots: [],
+      ctx,
+      startDate: '2026-12-07',
+      days: 7,
+      planId: 'plan-empty-stock',
+    });
+
+    expect(emptyPlan.meals.flatMap((m) => m.items)).toHaveLength(0);
+    expect(emptyPlan.reservedAllocations).toHaveLength(0);
+
+    const optimizedEmpty = optimizeMealPlan(
+      [
+        {
+          id: 'm-empty-1',
+          mealPlanId: 'p-empty',
+          dogId: sampleDog.id,
+          plannedDate: '2026-12-07',
+          mealSlot: 1,
+          items: [
+            {
+              id: 'i-bad',
+              refKind: 'INGREDIENT',
+              refId: 'ing-chicken-breast',
+              label: 'Chicken breast',
+              grams: 250,
+              eligibilityAtPlanTime: 'FORBIDDEN',
+            },
+          ],
+          needsReview: true,
+          reviewReason: 'Allergy',
+        },
+      ],
+      {
+        dog: sampleDog,
+        targets,
+        restrictions: [],
+        stockLots: [],
+        ctx,
+        startDate: '2026-12-07',
+        days: 1,
+        planId: 'p-empty',
+      },
+    );
+
+    expect(optimizedEmpty.flatMap((m) => m.items)).toHaveLength(0);
   });
 });

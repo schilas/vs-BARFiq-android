@@ -60,6 +60,12 @@ export function CatalogAndHouseholdView() {
   // We hide unsafe community recipes by default so strict allergens and vet bans never slip into view unguarded.
   const [onlySafeRecipes, setOnlySafeRecipes] = useState(true);
   const [unlockedRecipeIds, setUnlockedRecipeIds] = useState<Record<string, boolean>>({});
+  const [editingCompItemId, setEditingCompItemId] = useState<string | null>(null);
+  const [editCompIngId, setEditCompIngId] = useState('ing-beef-chuck');
+  const [editCompLabelText, setEditCompLabelText] = useState('');
+  const [editCompComplete, setEditCompComplete] = useState(true);
+  const [mergingItemId, setMergingItemId] = useState<string | null>(null);
+  const [mergeTargetId, setMergeTargetId] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
 
   // Household sharing state
@@ -319,7 +325,155 @@ export function CatalogAndHouseholdView() {
                       <Flag size={14} aria-hidden="true" />
                       <span>{t('catalog.reportErrorCta')}</span>
                     </button>
+
+                    {(currentUser.isSystemAdmin || item.createdByUserId === currentUser.id) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (editingCompItemId === item.id) {
+                            setEditingCompItemId(null);
+                            return;
+                          }
+                          const activeComp = ctx.compositionVersionsById[item.activeCompositionVersionId];
+                          setEditCompIngId(activeComp?.lines[0]?.ingredientId ?? 'ing-beef-chuck');
+                          setEditCompLabelText(activeComp?.lines[0]?.rawLabelText ?? item.nameCs);
+                          setEditCompComplete(activeComp?.isCompositionComplete ?? true);
+                          setEditingCompItemId(item.id);
+                          setMergingItemId(null);
+                        }}
+                        className="aura-btn-secondary text-xs"
+                      >
+                        <span>{t('catalog.newCompositionVersionCta')}</span>
+                      </button>
+                    )}
+
+                    {currentUser.isSystemAdmin && catalogItems.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (mergingItemId === item.id) {
+                            setMergingItemId(null);
+                            return;
+                          }
+                          const firstOther = catalogItems.find((other) => other.id !== item.id);
+                          setMergeTargetId(firstOther?.id ?? '');
+                          setMergingItemId(item.id);
+                          setEditingCompItemId(null);
+                        }}
+                        className="aura-btn-secondary text-xs"
+                      >
+                        <span>{t('catalog.mergeDuplicateCta')}</span>
+                      </button>
+                    )}
                   </div>
+
+                  {editingCompItemId === item.id && (
+                    <div
+                      className="mt-3 space-y-2 rounded-md border p-2.5"
+                      style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+                    >
+                      <select
+                        aria-label={t('catalog.primaryIngredientLabel')}
+                        value={editCompIngId}
+                        onChange={(e) => setEditCompIngId(e.target.value)}
+                        className="aura-input text-xs"
+                      >
+                        {ingredients.map((ing) => (
+                          <option key={ing.id} value={ing.id}>
+                            {locale === 'cs' ? ing.nameCs : ing.nameEn}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        aria-label={t('catalog.rawLabelTextLabel')}
+                        value={editCompLabelText}
+                        onChange={(e) => setEditCompLabelText(e.target.value)}
+                        className="aura-input text-xs"
+                      />
+                      <label className="flex cursor-pointer items-center gap-2 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={editCompComplete}
+                          onChange={(e) => setEditCompComplete(e.target.checked)}
+                          className="h-4 w-4 accent-[#0A5E4E]"
+                        />
+                        <span>{t('catalog.completeCompositionLabel')}</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const existingComp = ctx.compositionVersionsById[item.activeCompositionVersionId];
+                          const next = await repo.updateCommunityProductComposition(
+                            currentUser.id,
+                            item.id,
+                            {
+                              isCompositionComplete: editCompComplete,
+                              lines: [
+                                {
+                                  id: `line-v-${Date.now()}`,
+                                  ingredientId: editCompIngId,
+                                  rawLabelText: editCompLabelText.trim() || item.nameCs,
+                                  percentage: editCompComplete ? 100 : null,
+                                  hasGenericDeclaration: !editCompComplete,
+                                },
+                              ],
+                              nutrientsPer100g: existingComp?.nutrientsPer100g ?? {
+                                energy_kcal: 170,
+                                protein_g: 17,
+                                fat_g: 11,
+                              },
+                              functionalTags: existingComp?.functionalTags ?? [],
+                            },
+                          );
+                          setEditingCompItemId(null);
+                          setFeedback(
+                            t('catalog.compositionUpdatedFeedback', { version: next.versionNumber }),
+                          );
+                        }}
+                        className="aura-btn-primary text-xs"
+                      >
+                        {t('catalog.saveCompositionVersionCta')}
+                      </button>
+                    </div>
+                  )}
+
+                  {mergingItemId === item.id && currentUser.isSystemAdmin && (
+                    <div
+                      className="mt-3 space-y-2 rounded-md border p-2.5"
+                      style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+                    >
+                      <label className="block text-xs font-medium">
+                        {t('catalog.mergeTargetLabel')}
+                      </label>
+                      <select
+                        aria-label={t('catalog.mergeTargetLabel')}
+                        value={mergeTargetId}
+                        onChange={(e) => setMergeTargetId(e.target.value)}
+                        className="aura-input text-xs"
+                      >
+                        {catalogItems
+                          .filter((other) => other.id !== item.id)
+                          .map((other) => (
+                            <option key={other.id} value={other.id}>
+                              {other.brand} - {locale === 'cs' ? other.nameCs : other.nameEn}
+                            </option>
+                          ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!mergeTargetId}
+                        onClick={async () => {
+                          await repo.mergeDuplicateCommunityProduct(item.id, mergeTargetId);
+                          setMergingItemId(null);
+                          setFeedback(t('catalog.mergedDuplicateFeedback'));
+                        }}
+                        className="aura-btn-primary text-xs"
+                      >
+                        {t('catalog.confirmMergeCta')}
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
           </div>

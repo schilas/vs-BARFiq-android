@@ -1,5 +1,5 @@
 // We manage dog profiles, breed-based dynamic nutrition needs, hard restrictions, health logs, and veterinary PDF reports.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { FileDown, HeartPulse, Plus, ShieldAlert, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -22,11 +22,23 @@ import type {
   DietStyle,
   DogSex,
   HealthEventType,
+  IngredientCategory,
   LifeStage,
   MealSlotRoutine,
   MuscleConditionScore,
   RestrictionType,
 } from '../../types/domain';
+
+const SLOT_CATEGORY_OPTIONS: IngredientCategory[] = [
+  'MUSCLE_MEAT',
+  'RAW_MEATY_BONE',
+  'LIVER',
+  'SECRETING_ORGAN',
+  'OILY_FISH',
+  'VEGETABLE',
+  'FRUIT',
+  'DAIRY_FERMENTED',
+];
 
 const MORNING_BONES_EVENING_MUSCLE_ROUTINE: MealSlotRoutine[] = [
   { slotNumber: 1, name: 'Ráno: Kosti', allowedCategories: ['RAW_MEATY_BONE'] },
@@ -36,6 +48,21 @@ const MORNING_BONES_EVENING_MUSCLE_ROUTINE: MealSlotRoutine[] = [
     allowedCategories: ['MUSCLE_MEAT', 'LIVER', 'SECRETING_ORGAN', 'VEGETABLE', 'FRUIT'],
   },
 ];
+
+// We renumber meal slots consecutively (1..N) after any addition or deletion so planner slots stay predictable.
+function normalizeSlots(slots: MealSlotRoutine[]): MealSlotRoutine[] {
+  return slots.map((slot, idx) => ({
+    ...slot,
+    slotNumber: idx + 1,
+  }));
+}
+
+function parseOptionalNumber(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  return Number.isFinite(num) ? num : null;
+}
 
 const MONOPROTEIN_CANDIDATES: AllergenGroupKey[] = [
   'BEEF',
@@ -69,9 +96,27 @@ export function DogsAndHealthView() {
   const [mcs, setMcs] = useState<MuscleConditionScore>('NORMAL');
   const [dietStyle, setDietStyle] = useState<DietStyle>('BARF_CLASSIC');
   const [monoproteinSource, setMonoproteinSource] = useState<AllergenGroupKey>('LAMB');
-  const [routinePreset, setRoutinePreset] = useState<'STANDARD' | 'MORNING_BONES'>('STANDARD');
+  const [customMusclePct, setCustomMusclePct] = useState('70');
+  const [customBonePct, setCustomBonePct] = useState('12');
+  const [customLiverPct, setCustomLiverPct] = useState('5');
+  const [customSecretingOrganPct, setCustomSecretingOrganPct] = useState('5');
+  const [customPlantPct, setCustomPlantPct] = useState('8');
+  const [customKcalOverride, setCustomKcalOverride] = useState('');
+  const [createSlots, setCreateSlots] = useState<MealSlotRoutine[]>([]);
   const [dogPhotoDataUrl, setDogPhotoDataUrl] = useState<string | null>(null);
   const [dogPhotoStoragePath, setDogPhotoStoragePath] = useState<string | null>(null);
+
+  // Active dog custom diet & meal slot editor state
+  const [editDietStyle, setEditDietStyle] = useState<DietStyle>('BARF_CLASSIC');
+  const [editMonoSource, setEditMonoSource] = useState<AllergenGroupKey>('LAMB');
+  const [editMusclePct, setEditMusclePct] = useState('70');
+  const [editBonePct, setEditBonePct] = useState('12');
+  const [editLiverPct, setEditLiverPct] = useState('5');
+  const [editOrganPct, setEditOrganPct] = useState('5');
+  const [editPlantPct, setEditPlantPct] = useState('8');
+  const [editKcalOverride, setEditKcalOverride] = useState('');
+  const [editSlots, setEditSlots] = useState<MealSlotRoutine[]>([]);
+  const [dietSavedFeedback, setDietSavedFeedback] = useState<string | null>(null);
 
   // Restrictions state
   const [restType, setRestType] = useState<RestrictionType>('CONFIRMED_ALLERGY');
@@ -95,6 +140,23 @@ export function DogsAndHealthView() {
 
   // We track only the active dog's text tag so health and weight lists stay steady during live updates.
   const activeDogId = activeDog?.id ?? null;
+
+  // We mirror the selected dog's saved diet style and custom slots into the editor whenever the user switches dogs.
+  useEffect(() => {
+    if (!activeDog) return;
+    setEditDietStyle(activeDog.dietStyle ?? 'BARF_CLASSIC');
+    setEditMonoSource(activeDog.monoproteinSource ?? 'LAMB');
+    setEditMusclePct(String(activeDog.customMusclePct ?? 70));
+    setEditBonePct(String(activeDog.customBonePct ?? 12));
+    setEditLiverPct(String(activeDog.customLiverPct ?? 5));
+    setEditOrganPct(String(activeDog.customSecretingOrganPct ?? 5));
+    setEditPlantPct(String(activeDog.customPlantPct ?? 8));
+    setEditKcalOverride(
+      activeDog.customDailyKcalOverride != null ? String(activeDog.customDailyKcalOverride) : '',
+    );
+    setEditSlots(activeDog.mealSlotRoutines ?? []);
+    setDietSavedFeedback(null);
+  }, [activeDog]);
 
   const restrictions =
     useLiveQuery(
@@ -172,14 +234,22 @@ export function DogsAndHealthView() {
       activityLevel,
       bcs: Math.min(9, Math.max(1, Number(bcs) || 5)),
       mcs,
-      mealsPerDay: 2,
+      mealsPerDay: Math.max(1, createSlots.length || 2),
       dietStyle,
       monoproteinSource: dietStyle === 'MONOPROTEIN' ? monoproteinSource : null,
-      mealSlotRoutines:
-        routinePreset === 'MORNING_BONES' ? MORNING_BONES_EVENING_MUSCLE_ROUTINE : [],
+      mealSlotRoutines: normalizeSlots(createSlots),
+      customMusclePct: dietStyle === 'CUSTOM' ? parseOptionalNumber(customMusclePct) : null,
+      customBonePct: dietStyle === 'CUSTOM' ? parseOptionalNumber(customBonePct) : null,
+      customLiverPct: dietStyle === 'CUSTOM' ? parseOptionalNumber(customLiverPct) : null,
+      customSecretingOrganPct:
+        dietStyle === 'CUSTOM' ? parseOptionalNumber(customSecretingOrganPct) : null,
+      customPlantPct: dietStyle === 'CUSTOM' ? parseOptionalNumber(customPlantPct) : null,
+      customDailyKcalOverride:
+        dietStyle === 'CUSTOM' ? parseOptionalNumber(customKcalOverride) : null,
     });
     setActiveDogId(created.id);
     setName('');
+    setCreateSlots([]);
     setDogPhotoDataUrl(null);
   };
 
@@ -188,17 +258,41 @@ export function DogsAndHealthView() {
     await repo.updateDog(currentUser.id, activeDog.id, { activityLevel: nextAct });
   };
 
-  const handleQuickDietStyleChange = async (
-    nextStyle: DietStyle,
-    nextMono: AllergenGroupKey | null,
-    nextRoutines: MealSlotRoutine[],
-  ) => {
+  const handleSaveActiveDietAndSlots = async () => {
     if (!activeDog) return;
+    const normalized = normalizeSlots(editSlots);
     await repo.updateDog(currentUser.id, activeDog.id, {
-      dietStyle: nextStyle,
-      monoproteinSource: nextStyle === 'MONOPROTEIN' ? nextMono ?? 'LAMB' : null,
-      mealSlotRoutines: nextRoutines,
+      dietStyle: editDietStyle,
+      monoproteinSource: editDietStyle === 'MONOPROTEIN' ? editMonoSource : null,
+      mealSlotRoutines: normalized,
+      mealsPerDay: normalized.length > 0 ? normalized.length : activeDog.mealsPerDay,
+      customMusclePct: editDietStyle === 'CUSTOM' ? parseOptionalNumber(editMusclePct) : null,
+      customBonePct: editDietStyle === 'CUSTOM' ? parseOptionalNumber(editBonePct) : null,
+      customLiverPct: editDietStyle === 'CUSTOM' ? parseOptionalNumber(editLiverPct) : null,
+      customSecretingOrganPct:
+        editDietStyle === 'CUSTOM' ? parseOptionalNumber(editOrganPct) : null,
+      customPlantPct: editDietStyle === 'CUSTOM' ? parseOptionalNumber(editPlantPct) : null,
+      customDailyKcalOverride:
+        editDietStyle === 'CUSTOM' ? parseOptionalNumber(editKcalOverride) : null,
     });
+    setDietSavedFeedback(t('dogs.customDietSavedFeedback'));
+  };
+
+  const toggleSlotCategory = (
+    setter: React.Dispatch<React.SetStateAction<MealSlotRoutine[]>>,
+    slotIndex: number,
+    cat: IngredientCategory,
+  ) => {
+    setter((prev) =>
+      prev.map((slot, idx) => {
+        if (idx !== slotIndex) return slot;
+        const exists = slot.allowedCategories.includes(cat);
+        const nextCats = exists
+          ? slot.allowedCategories.filter((c) => c !== cat)
+          : [...slot.allowedCategories, cat];
+        return { ...slot, allowedCategories: nextCats };
+      }),
+    );
   };
 
   const handleAddRestriction = async (e: React.FormEvent) => {
@@ -460,36 +554,214 @@ export function DogsAndHealthView() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label htmlFor="dog-diet-style" className="text-xs font-medium">
-                  {t('dogs.dietStyleLabel')}
-                </label>
-                <select
-                  id="dog-diet-style"
-                  value={dietStyle}
-                  onChange={(e) => setDietStyle(e.target.value as DietStyle)}
-                  className="aura-input"
-                >
-                  <option value="BARF_CLASSIC">{t('dogs.dietBARF_CLASSIC')}</option>
-                  <option value="PREY_80_10_10">{t('dogs.dietPREY_80_10_10')}</option>
-                  <option value="MONOPROTEIN">{t('dogs.dietMONOPROTEIN')}</option>
-                </select>
+            <div>
+              <label htmlFor="dog-diet-style" className="text-xs font-medium">
+                {t('dogs.dietStyleLabel')}
+              </label>
+              <select
+                id="dog-diet-style"
+                value={dietStyle}
+                onChange={(e) => setDietStyle(e.target.value as DietStyle)}
+                className="aura-input"
+              >
+                <option value="BARF_CLASSIC">{t('dogs.dietBARF_CLASSIC')}</option>
+                <option value="PREY_80_10_10">{t('dogs.dietPREY_80_10_10')}</option>
+                <option value="MONOPROTEIN">{t('dogs.dietMONOPROTEIN')}</option>
+                <option value="CUSTOM">{t('dogs.dietCUSTOM')}</option>
+              </select>
+            </div>
+
+            {dietStyle === 'CUSTOM' && (
+              <div
+                className="space-y-2 rounded-lg border p-3"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
+              >
+                <div className="text-xs font-semibold">{t('dogs.customMacrosTitle')}</div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  <div>
+                    <label htmlFor="create-custom-muscle" className="text-xs">
+                      {t('dogs.customMuscleLabel')}
+                    </label>
+                    <input
+                      id="create-custom-muscle"
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={customMusclePct}
+                      onChange={(e) => setCustomMusclePct(e.target.value)}
+                      className="aura-input text-xs tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="create-custom-bone" className="text-xs">
+                      {t('dogs.customBoneLabel')}
+                    </label>
+                    <input
+                      id="create-custom-bone"
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={customBonePct}
+                      onChange={(e) => setCustomBonePct(e.target.value)}
+                      className="aura-input text-xs tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="create-custom-liver" className="text-xs">
+                      {t('dogs.customLiverLabel')}
+                    </label>
+                    <input
+                      id="create-custom-liver"
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={customLiverPct}
+                      onChange={(e) => setCustomLiverPct(e.target.value)}
+                      className="aura-input text-xs tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="create-custom-organ" className="text-xs">
+                      {t('dogs.customOrganLabel')}
+                    </label>
+                    <input
+                      id="create-custom-organ"
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={customSecretingOrganPct}
+                      onChange={(e) => setCustomSecretingOrganPct(e.target.value)}
+                      className="aura-input text-xs tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="create-custom-plant" className="text-xs">
+                      {t('dogs.customPlantLabel')}
+                    </label>
+                    <input
+                      id="create-custom-plant"
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={customPlantPct}
+                      onChange={(e) => setCustomPlantPct(e.target.value)}
+                      className="aura-input text-xs tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="create-custom-kcal" className="text-xs">
+                      {t('dogs.customKcalLabel')}
+                    </label>
+                    <input
+                      id="create-custom-kcal"
+                      type="number"
+                      min={100}
+                      max={15000}
+                      value={customKcalOverride}
+                      onChange={(e) => setCustomKcalOverride(e.target.value)}
+                      className="aura-input text-xs tabular-nums"
+                      placeholder="Auto"
+                    />
+                  </div>
+                </div>
               </div>
-              <div>
-                <label htmlFor="dog-routine" className="text-xs font-medium">
-                  {t('dogs.mealRoutineLabel')}
-                </label>
-                <select
-                  id="dog-routine"
-                  value={routinePreset}
-                  onChange={(e) => setRoutinePreset(e.target.value as 'STANDARD' | 'MORNING_BONES')}
-                  className="aura-input"
-                >
-                  <option value="STANDARD">{t('dogs.routineStandard')}</option>
-                  <option value="MORNING_BONES">{t('dogs.routineMorningBonesEveningMuscle')}</option>
-                </select>
+            )}
+
+            <div
+              className="space-y-2 rounded-lg border p-3"
+              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold">{t('dogs.slotBuilderTitle')}</span>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setCreateSlots([])}
+                    className="aura-btn-secondary px-2 py-1 text-xs"
+                  >
+                    {t('dogs.slotTemplateStandard')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCreateSlots(MORNING_BONES_EVENING_MUSCLE_ROUTINE)}
+                    className="aura-btn-secondary px-2 py-1 text-xs"
+                  >
+                    {t('dogs.slotTemplateMorningBones')}
+                  </button>
+                  {createSlots.length < 6 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCreateSlots((prev) =>
+                          normalizeSlots([
+                            ...prev,
+                            {
+                              slotNumber: prev.length + 1,
+                              name: `Slot ${prev.length + 1}`,
+                              allowedCategories: ['MUSCLE_MEAT'],
+                            },
+                          ]),
+                        )
+                      }
+                      className="aura-btn-secondary px-2 py-1 text-xs"
+                    >
+                      <Plus size={12} aria-hidden="true" />
+                      <span>{t('dogs.addSlotCta')}</span>
+                    </button>
+                  )}
+                </div>
               </div>
+              {createSlots.map((slot, idx) => (
+                <div
+                  key={`create-slot-${slot.slotNumber}`}
+                  className="space-y-1.5 rounded-md border p-2"
+                  style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+                >
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={slot.name}
+                      onChange={(e) =>
+                        setCreateSlots((prev) =>
+                          prev.map((s, i) => (i === idx ? { ...s, name: e.target.value } : s)),
+                        )
+                      }
+                      placeholder={t('dogs.slotNamePlaceholder')}
+                      className="aura-input flex-1 py-1 text-xs"
+                    />
+                    <button
+                      type="button"
+                      aria-label={t('dogs.removeSlotAria')}
+                      onClick={() =>
+                        setCreateSlots((prev) => normalizeSlots(prev.filter((_, i) => i !== idx)))
+                      }
+                      className="aura-btn-secondary px-2 py-1 text-xs"
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {SLOT_CATEGORY_OPTIONS.map((cat) => {
+                      const active = slot.allowedCategories.includes(cat);
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => toggleSlotCategory(setCreateSlots, idx, cat)}
+                          className="cursor-pointer rounded border px-2 py-0.5 text-xs"
+                          style={{
+                            borderColor: active ? '#0A5E4E' : 'var(--border-subtle)',
+                            backgroundColor: active ? '#0A5E4E' : 'transparent',
+                            color: active ? '#F0EDE4' : 'var(--text-secondary)',
+                          }}
+                        >
+                          {t(`dogs.cat${cat}`)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
 
             {dietStyle === 'MONOPROTEIN' && (
@@ -594,63 +866,239 @@ export function DogsAndHealthView() {
                 </div>
               </div>
 
-              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <select
-                  aria-label={t('dogs.dietStyleLabel')}
-                  value={activeDog.dietStyle ?? 'BARF_CLASSIC'}
-                  onChange={(e) =>
-                    void handleQuickDietStyleChange(
-                      e.target.value as DietStyle,
-                      activeDog.monoproteinSource ?? 'LAMB',
-                      activeDog.mealSlotRoutines ?? [],
-                    )
-                  }
-                  className="aura-input text-xs"
-                >
-                  <option value="BARF_CLASSIC">{t('dogs.dietBARF_CLASSIC')}</option>
-                  <option value="PREY_80_10_10">{t('dogs.dietPREY_80_10_10')}</option>
-                  <option value="MONOPROTEIN">{t('dogs.dietMONOPROTEIN')}</option>
-                </select>
-
-                <select
-                  aria-label={t('dogs.mealRoutineLabel')}
-                  value={(activeDog.mealSlotRoutines?.length ?? 0) > 0 ? 'MORNING_BONES' : 'STANDARD'}
-                  onChange={(e) =>
-                    void handleQuickDietStyleChange(
-                      activeDog.dietStyle ?? 'BARF_CLASSIC',
-                      activeDog.monoproteinSource ?? null,
-                      e.target.value === 'MORNING_BONES' ? MORNING_BONES_EVENING_MUSCLE_ROUTINE : [],
-                    )
-                  }
-                  className="aura-input text-xs"
-                >
-                  <option value="STANDARD">{t('dogs.routineStandard')}</option>
-                  <option value="MORNING_BONES">{t('dogs.routineMorningBonesEveningMuscle')}</option>
-                </select>
-              </div>
-
-              {activeDog.dietStyle === 'MONOPROTEIN' && (
-                <div className="mt-2">
+              <div className="mt-3 space-y-2.5">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <select
-                    aria-label={t('dogs.monoproteinSourceLabel')}
-                    value={activeDog.monoproteinSource ?? 'LAMB'}
-                    onChange={(e) =>
-                      void handleQuickDietStyleChange(
-                        'MONOPROTEIN',
-                        e.target.value as AllergenGroupKey,
-                        activeDog.mealSlotRoutines ?? [],
-                      )
-                    }
+                    aria-label={t('dogs.dietStyleLabel')}
+                    value={editDietStyle}
+                    onChange={(e) => setEditDietStyle(e.target.value as DietStyle)}
                     className="aura-input text-xs"
                   >
-                    {MONOPROTEIN_CANDIDATES.map((key) => (
-                      <option key={key} value={key}>
-                        {locale === 'cs' ? ALLERGEN_GROUP_LABELS[key].cs : ALLERGEN_GROUP_LABELS[key].en}
-                      </option>
-                    ))}
+                    <option value="BARF_CLASSIC">{t('dogs.dietBARF_CLASSIC')}</option>
+                    <option value="PREY_80_10_10">{t('dogs.dietPREY_80_10_10')}</option>
+                    <option value="MONOPROTEIN">{t('dogs.dietMONOPROTEIN')}</option>
+                    <option value="CUSTOM">{t('dogs.dietCUSTOM')}</option>
                   </select>
+
+                  {editDietStyle === 'MONOPROTEIN' && (
+                    <select
+                      aria-label={t('dogs.monoproteinSourceLabel')}
+                      value={editMonoSource}
+                      onChange={(e) => setEditMonoSource(e.target.value as AllergenGroupKey)}
+                      className="aura-input text-xs"
+                    >
+                      {MONOPROTEIN_CANDIDATES.map((key) => (
+                        <option key={key} value={key}>
+                          {locale === 'cs' ? ALLERGEN_GROUP_LABELS[key].cs : ALLERGEN_GROUP_LABELS[key].en}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
-              )}
+
+                {editDietStyle === 'CUSTOM' && (
+                  <div
+                    className="grid grid-cols-2 gap-2 rounded-lg border p-2.5 sm:grid-cols-3"
+                    style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
+                  >
+                    <div>
+                      <label htmlFor="edit-custom-muscle" className="text-xs">
+                        {t('dogs.customMuscleLabel')}
+                      </label>
+                      <input
+                        id="edit-custom-muscle"
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={editMusclePct}
+                        onChange={(e) => setEditMusclePct(e.target.value)}
+                        className="aura-input text-xs tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="edit-custom-bone" className="text-xs">
+                        {t('dogs.customBoneLabel')}
+                      </label>
+                      <input
+                        id="edit-custom-bone"
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={editBonePct}
+                        onChange={(e) => setEditBonePct(e.target.value)}
+                        className="aura-input text-xs tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="edit-custom-liver" className="text-xs">
+                        {t('dogs.customLiverLabel')}
+                      </label>
+                      <input
+                        id="edit-custom-liver"
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={editLiverPct}
+                        onChange={(e) => setEditLiverPct(e.target.value)}
+                        className="aura-input text-xs tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="edit-custom-organ" className="text-xs">
+                        {t('dogs.customOrganLabel')}
+                      </label>
+                      <input
+                        id="edit-custom-organ"
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={editOrganPct}
+                        onChange={(e) => setEditOrganPct(e.target.value)}
+                        className="aura-input text-xs tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="edit-custom-plant" className="text-xs">
+                        {t('dogs.customPlantLabel')}
+                      </label>
+                      <input
+                        id="edit-custom-plant"
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={editPlantPct}
+                        onChange={(e) => setEditPlantPct(e.target.value)}
+                        className="aura-input text-xs tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="edit-custom-kcal" className="text-xs">
+                        {t('dogs.customKcalLabel')}
+                      </label>
+                      <input
+                        id="edit-custom-kcal"
+                        type="number"
+                        min={100}
+                        max={15000}
+                        value={editKcalOverride}
+                        onChange={(e) => setEditKcalOverride(e.target.value)}
+                        className="aura-input text-xs tabular-nums"
+                        placeholder="Auto"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div
+                  className="space-y-2 rounded-lg border p-2.5"
+                  style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold">{t('dogs.slotBuilderTitle')}</span>
+                    <div className="flex flex-wrap gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setEditSlots([])}
+                        className="aura-btn-secondary px-2 py-1 text-xs"
+                      >
+                        {t('dogs.slotTemplateStandard')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditSlots(MORNING_BONES_EVENING_MUSCLE_ROUTINE)}
+                        className="aura-btn-secondary px-2 py-1 text-xs"
+                      >
+                        {t('dogs.slotTemplateMorningBones')}
+                      </button>
+                      {editSlots.length < 6 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditSlots((prev) =>
+                              normalizeSlots([
+                                ...prev,
+                                {
+                                  slotNumber: prev.length + 1,
+                                  name: `Slot ${prev.length + 1}`,
+                                  allowedCategories: ['MUSCLE_MEAT'],
+                                },
+                              ]),
+                            )
+                          }
+                          className="aura-btn-secondary px-2 py-1 text-xs"
+                        >
+                          <Plus size={12} aria-hidden="true" />
+                          <span>{t('dogs.addSlotCta')}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {editSlots.map((slot, idx) => (
+                    <div
+                      key={`edit-slot-${slot.slotNumber}`}
+                      className="space-y-1.5 rounded-md border p-2"
+                      style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+                    >
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={slot.name}
+                          onChange={(e) =>
+                            setEditSlots((prev) =>
+                              prev.map((s, i) => (i === idx ? { ...s, name: e.target.value } : s)),
+                            )
+                          }
+                          placeholder={t('dogs.slotNamePlaceholder')}
+                          className="aura-input flex-1 py-1 text-xs"
+                        />
+                        <button
+                          type="button"
+                          aria-label={t('dogs.removeSlotAria')}
+                          onClick={() =>
+                            setEditSlots((prev) => normalizeSlots(prev.filter((_, i) => i !== idx)))
+                          }
+                          className="aura-btn-secondary px-2 py-1 text-xs"
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {SLOT_CATEGORY_OPTIONS.map((cat) => {
+                          const active = slot.allowedCategories.includes(cat);
+                          return (
+                            <button
+                              key={cat}
+                              type="button"
+                              onClick={() => toggleSlotCategory(setEditSlots, idx, cat)}
+                              className="cursor-pointer rounded border px-2 py-0.5 text-xs"
+                              style={{
+                                borderColor: active ? '#0A5E4E' : 'var(--border-subtle)',
+                                backgroundColor: active ? '#0A5E4E' : 'transparent',
+                                color: active ? '#F0EDE4' : 'var(--text-secondary)',
+                              }}
+                            >
+                              {t(`dogs.cat${cat}`)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleSaveActiveDietAndSlots()}
+                  className="aura-btn-secondary w-full text-xs"
+                >
+                  {t('dogs.saveCustomDietCta')}
+                </button>
+                {dietSavedFeedback && (
+                  <p className="m-0 text-xs font-medium" style={{ color: 'var(--aura-phthalo)' }}>
+                    {dietSavedFeedback}
+                  </p>
+                )}
+              </div>
 
               {profileVersions.length > 0 && (
                 <div className="mt-3 text-xs" style={{ color: 'var(--text-muted)' }}>

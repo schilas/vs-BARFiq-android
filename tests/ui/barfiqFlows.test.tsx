@@ -68,16 +68,43 @@ describe('BARFiq end-to-end Czech UI flows', () => {
       ),
     ).toBeInTheDocument();
 
-    // 3. DoD #3 + v2.2 ILP & Retrospective Shopping: Generate a deterministic 7-day meal plan and stock-deducted shopping list.
+    // 3. DoD #3 + v2.2 ILP & Retrospective Shopping: Verify strict stock-only mode (no bypass toggle),
+    // clean empty-stock state when stock is empty, and stocked 7-day plan once home stock is added.
     await user.click(within(desktopNav).getByRole('button', { name: 'Plánovač' }));
     expect(screen.getByText(/Pouze dostupné zásoby \(ILP\)/i)).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: /Pouze dostupné zásoby/i })).not.toBeInTheDocument();
     expect(screen.getByText(/Retrospektivní audit a korekční nákup/i)).toBeInTheDocument();
+
+    // Empty stock -> zero fabricated catalog meals, explicit empty-stock notice shown.
+    await user.click(screen.getByRole('button', { name: /Automaticky sestavit 7 dní/i }));
+    expect(
+      await screen.findByText(/V domácím skladu nejsou žádné volné vhodné zásoby/i, undefined, {
+        timeout: 5000,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('VHODNÉ')).not.toBeInTheDocument();
+
+    // Add a safe beef stock lot in the Stock tab, then regenerate the weekly plan.
+    await user.click(within(desktopNav).getByRole('button', { name: 'Zásoby' }));
+    await user.click(await screen.findByRole('button', { name: /Přidat zásobu/i }));
+    await waitFor(
+      async () => {
+        const lots = await db.stockLots.toArray();
+        expect(lots.length).toBeGreaterThan(0);
+      },
+      { timeout: 5000 },
+    );
+
+    await user.click(within(desktopNav).getByRole('button', { name: 'Plánovač' }));
     await user.click(screen.getByRole('button', { name: /Automaticky sestavit 7 dní/i }));
 
     const suitableBadges = await screen.findAllByText('VHODNÉ', undefined, { timeout: 5000 });
     expect(suitableBadges.length).toBeGreaterThan(0);
     expect(screen.queryByText('ZAKÁZÁNO')).not.toBeInTheDocument();
     expect(screen.queryByText('NELZE OVĚŘIT')).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(/Aktivní rezervační zámky skladu/i, undefined, { timeout: 5000 }),
+    ).toBeInTheDocument();
 
     const shoppingBtn = await screen.findByRole(
       'button',

@@ -116,12 +116,22 @@ export function calculateDogNutritionalNeeds(
     factorsApplied.push('bcs_overweight_0.88x');
   }
 
-  const merKcal = roundTo(rerKcal * stageMultiplier * activityMultiplier * bcsMultiplier, 1);
+  const computedMerKcal = roundTo(rerKcal * stageMultiplier * activityMultiplier * bcsMultiplier, 1);
+  // If the owner or vet explicitly set a daily calorie target within safe bounds, we anchor all targets to it.
+  const hasKcalOverride =
+    typeof dog.customDailyKcalOverride === 'number' &&
+    Number.isFinite(dog.customDailyKcalOverride) &&
+    dog.customDailyKcalOverride >= 100 &&
+    dog.customDailyKcalOverride <= 15000;
+  const merKcal = hasKcalOverride ? roundTo(dog.customDailyKcalOverride!, 1) : computedMerKcal;
+  if (hasKcalOverride) {
+    factorsApplied.push('custom_daily_kcal_override');
+  }
 
   // Typical raw BARF meal density averages ~160 kcal per 100g, so dividing daily energy gives realistic raw grams.
   const dailyFoodGrams = Math.round((merKcal / 160) * 100);
 
-  // We split total daily raw weight according to the dog's chosen feeding style (PREY 80/10/10, Monoprotein, or classic BARF).
+  // We split total daily raw weight according to the dog's chosen feeding style (PREY 80/10/10, Monoprotein, CUSTOM, or classic BARF).
   const isGrowing = dog.lifeStage === 'PUPPY_GROWING';
   const dietStyle = dog.dietStyle ?? 'BARF_CLASSIC';
   let barfBreakdownGrams: DogNutritionalTargets['barfBreakdownGrams'];
@@ -139,6 +149,38 @@ export function calculateDogNutritionalNeeds(
       plantAndFunctional: 0,
     };
     factorsApplied.push('diet_style_prey_80_10_10');
+  } else if (dietStyle === 'CUSTOM') {
+    // We normalize custom macro shares to 100% so any manual ratio splits daily grams cleanly without gaps.
+    const rawMuscle = Math.max(0, dog.customMusclePct ?? 70);
+    const rawBone = Math.max(0, dog.customBonePct ?? 12);
+    const rawLiver = Math.max(0, dog.customLiverPct ?? 5);
+    const rawSecreting = Math.max(0, dog.customSecretingOrganPct ?? 5);
+    const rawPlant = Math.max(0, dog.customPlantPct ?? 8);
+    const totalPct = rawMuscle + rawBone + rawLiver + rawSecreting + rawPlant;
+    const norm = totalPct > 0 ? totalPct : 100;
+    const mPct = totalPct > 0 ? rawMuscle / norm : 0.7;
+    const bPct = totalPct > 0 ? rawBone / norm : 0.12;
+    const lPct = totalPct > 0 ? rawLiver / norm : 0.05;
+    const sPct = totalPct > 0 ? rawSecreting / norm : 0.05;
+    const pPct = totalPct > 0 ? rawPlant / norm : 0.08;
+
+    const muscleMeat = Math.round(dailyFoodGrams * mPct);
+    const rawMeatyBone = Math.round(dailyFoodGrams * bPct);
+    const liver = Math.round(dailyFoodGrams * lPct);
+    const secretingOrgan = Math.round(dailyFoodGrams * sPct);
+    const plantAndFunctional =
+      pPct === 0
+        ? 0
+        : Math.max(0, dailyFoodGrams - muscleMeat - rawMeatyBone - liver - secretingOrgan);
+
+    barfBreakdownGrams = {
+      muscleMeat,
+      rawMeatyBone,
+      liver,
+      secretingOrgan,
+      plantAndFunctional,
+    };
+    factorsApplied.push('diet_style_custom');
   } else {
     const rmbRatio = isGrowing ? 0.14 : 0.12;
     const muscleRatio = isGrowing ? 0.68 : 0.7;

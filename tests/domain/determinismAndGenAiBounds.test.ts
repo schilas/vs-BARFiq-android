@@ -138,7 +138,6 @@ describe('BARFiq v2.2 determinism and GenAI boundaries', () => {
       stockLots,
       ctx,
       planId: 'plan-fixed',
-      strictInventoryOnly: true,
     });
     const planRun2 = generateWeeklyPlan({
       dog: TEST_DOG,
@@ -149,7 +148,6 @@ describe('BARFiq v2.2 determinism and GenAI boundaries', () => {
       stockLots,
       ctx,
       planId: 'plan-fixed',
-      strictInventoryOnly: true,
     });
 
     expect(planRun1).toEqual(planRun2);

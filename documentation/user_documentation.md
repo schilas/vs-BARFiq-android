@@ -84,7 +84,7 @@ Every raw ingredient, commercial mix, recipe, or freezer batch displays an autom
 
 ### Reading Layer 1 Micronutrients, Granular Ca:P & EPA/DHA, and Layer 2 Bioactives
 
-- **Granulární bilance (Ca:P a Omega-3 EPA / DHA):** Switch between rolling windows of `1`, `7`, `14`, `30`, or `60` days to inspect daily Calcium, Phosphorus, Ca:P ratio, exact marine `EPA`, `DHA`, combined `EPA + DHA`, and `EPA:DHA` ratio calculated directly from immutable feeding snapshots. Plant ALA (such as flaxseed) is never counted toward marine EPA/DHA.
+- **Granulární bilance (Ca:P a Omega-3 EPA / DHA):** Switch between rolling windows of `1`, `7`, `14`, `21`, `30`, or `60` days to inspect daily Calcium, Phosphorus, Ca:P ratio, exact marine `EPA`, `DHA`, combined `EPA + DHA`, and `EPA:DHA` ratio calculated directly from immutable feeding snapshots. Plant ALA (such as flaxseed) is never counted toward marine EPA/DHA.
 - **Vrstva 1 (Přesné mikroživiny):** Shows daily averages across the selected rolling window for 35 nutrients including Ca, P, Ca:P ratio, Mg, K, Na, Fe, Zn, Cu, Mn, I, Se, Vitamins A/D/E/K/B1-B12/C, taurine, and Omega 3/6 (with EPA and DHA). When a food lacks a lab value, BARFiq displays **neznámé** (`unknown`) rather than a misleading zero.
 - **Vrstva 2 (Funkční a bioaktivní látky):** Tracks serving frequency for 8 functional groups (antioxidants, probiotics, joint collagen, soluble/insoluble/prebiotic fiber, digestive enzymes, and marine omega sources), highlighting groups missing over the selected window.
 
@@ -103,7 +103,7 @@ Open **Plánovač** (Planner).
 
 Open **Zásoby** (Stock).
 
-- Filter packs across **Mrazák** (Freezer), **Lednice** (Fridge), and **Spíž** (Pantry). Items are ordered automatically by soonest expiration date (FEFO) with banners for expiring packs and low household supply.
+- Filter packs across **Mrazák** (Freezer), **Lednice** (Fridge), and **Spíž** (Pantry). Items are ordered automatically by soonest expiration date (FEFO) with banners for expiring packs and low household supply. You can stock both the 78 built-in raw BARF staples and all 69 commercial catalog products.
 - Build versioned household recipes by adding raw ingredients and gram amounts, publish new immutable recipe versions (`v+1`) without altering past logs, and click **Vyrobit dávku do skladu** with your actual post-prep yield weight and portion count to create a tracked freezer lot.
 
 ## Community Catalog, Recipes, and Household Sharing
@@ -116,7 +116,7 @@ Open **Katalog a účet** (Catalog & Account).
 2. Check **Obsahuje obecné živočišné deriváty** if the label uses vague declarations so the safety engine marks it `NELZE OVĚŘIT`.
 3. Submitted products go live immediately with the **Čeká na schválení** (`PENDING_REVIEW`) badge.
 4. Products promote automatically to **Ověřený komunitní údaj** (`VERIFIED`) once 3 independent users confirm accuracy (self-confirmations are blocked) or a system administrator approves them.
-5. Anyone can flag inaccuracies with **Nahlásit chybu**.
+5. Anyone can flag inaccuracies with **Nahlásit chybu**. Product authors and system administrators can publish immutable composition updates (**Nová verze složení (v+1)**) without altering past feeding logs, and system administrators can merge duplicates (**Sloučit duplikát**) into a canonical catalog item.
 
 ### Browsing Community Recipes with Dynamic Safety Locks
 
@@ -134,6 +134,7 @@ Open **Katalog a účet** (Catalog & Account).
 - **Button to enter app is disabled on the Legal Consent screen:** You must check the consent confirmation checkbox before **Potvrdit souhlas a vstoupit** activates.
 - **Older feedings (> 90 days) are not visible offline:** BARFiq intentionally keeps only the last 3 months of synced history on-device to stay fast and light; click **Načíst starší historii (nad 3 měsíce online)** in the Diary when connected to Supabase.
 - **A commercial mix never appears in automatic weekly plans:** Check its safety badge. Any product marked `NELZE OVĚŘIT` (incomplete composition or generic animal derivatives) or `ZAKÁZÁNO` is excluded by hard safety rules.
+- **After upgrading the Android APK, the app reloads once on first launch:** BARFiq automatically clears legacy offline web caches inside the Android app on upgrade so the full food catalog and latest features appear immediately.
 
 ## Document History
 
@@ -141,3 +142,5 @@ Open **Katalog a účet** (Catalog & Account).
 | :--- | :--- | :--- | :--- |
 | 1.0.0 | 2026-12-02 | Vojtech Sildberger | Initial user documentation covering all BARFiq v2.0 workflows |
 | 1.1.0 | 2026-12-07 | Vojtech Sildberger | Documented BARFiq v2.2 Delta workflows: ILP inventory reservation locks, 30-60d retrospective corrective shopping with pack rounding, 1-5d rotation, PREY 80/10/10 & Monoprotein routines, rolling Ca:P & EPA/DHA tracking, recipe/profile versioning, expanded health/medication/vaccination PDF export, and community recipe safety locks |
+| 1.1.1 | 2026-12-22 | Vojtech Sildberger | Clarified commercial catalog availability in Stock/Planner and added Android APK upgrade cache-refresh note in Troubleshooting |
+| 1.2.0 | 2026-12-22 | Vojtech Sildberger | Documented CUSTOM diet style & manual macro/kcal overrides, interactive custom meal slot builder, 21-day rolling nutrition window, and community product composition v+1 / duplicate merge controls |

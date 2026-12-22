@@ -86,18 +86,32 @@ describe('BARF catalog upgrade loading & end-to-end usability', () => {
     expect(commercialLot.refKind).toBe('CATALOG_ITEM');
     expect(commercialLot.remainingGrams).toBe(1000);
 
-    // 2. Manually add an imported commercial mix to the meal planner.
+    // 2. Manually add the stocked commercial mix to the meal planner (unstocked catalog items must be rejected).
+    await expect(
+      repo.addManualPlannedMeal(user.id, {
+        householdId: household.id,
+        dogId: dog.id,
+        plannedDate: '2026-12-07',
+        mealSlot: 1,
+        refKind: 'CATALOG_ITEM',
+        refId: 'cat-imp-hovezi-s-droby-special',
+        label: 'Papa Don / RAK-Brno - Hovězí s droby speciál',
+        grams: 250,
+      }),
+    ).rejects.toThrow(/STOCK_ONLY_REQUIRED/);
+
     const planned = await repo.addManualPlannedMeal(user.id, {
       householdId: household.id,
       dogId: dog.id,
       plannedDate: '2026-12-07',
       mealSlot: 1,
-      refKind: 'CATALOG_ITEM',
-      refId: 'cat-imp-hovezi-s-droby-special',
-      label: 'Papa Don / RAK-Brno - Hovězí s droby speciál',
+      refKind: 'STOCK_LOT',
+      refId: commercialLot.id,
+      label: commercialLot.label,
       grams: 250,
     });
-    expect(planned.meal.items[0].refKind).toBe('CATALOG_ITEM');
+    expect(planned.meal.items[0].refKind).toBe('STOCK_LOT');
+    expect(planned.meal.items[0].refId).toBe(commercialLot.id);
     expect(planned.meal.items[0].eligibilityAtPlanTime).toBe('SUITABLE');
 
     // 3. Log a meal using both the newly added raw staple (ostrich) and the commercial stock lot.
