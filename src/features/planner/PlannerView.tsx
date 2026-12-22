@@ -1,15 +1,29 @@
 // We build safe weekly BARF menus (manual, auto-generated, optimized) and stock-deducted shopping lists with optional prices.
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlertTriangle, CalendarCheck, Lock, ShoppingCart, Sparkles, Unlock, Wrench } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  CalendarCheck,
+  Lock,
+  ShoppingCart,
+  Sparkles,
+  Trash2,
+  Unlock,
+  Wrench,
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { SafetyBadge } from '../../components/ui/SafetyBadge';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { useAppContext } from '../../context/AppContext';
 import { ALLERGEN_GROUP_LABELS } from '../../data/nutrients';
+import { checkEligibility } from '../../domain/eligibilityEngine';
 import { buildReservedGramsByLotMap, computeAvailableStockGrams } from '../../domain/ilpSolver';
+import { getEligibleSwapCandidates, stockLotMatchesDogDietStyle } from '../../domain/mealPlanner';
+import { aggregateMealNutrients } from '../../domain/nutritionEngine';
 import type { RetrospectiveAuditReport } from '../../domain/retrospectiveShopping';
 import { buildRotationPenalties } from '../../domain/rotationEngine';
+import type { PlannedMeal, PlannedMealItem } from '../../types/domain';
 
 export function PlannerView() {
   const { t } = useTranslation();
@@ -25,6 +39,15 @@ export function PlannerView() {
   const [manualError, setManualError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmReleaseLocks, setConfirmReleaseLocks] = useState(false);
+  const [confirmDeletePlan, setConfirmDeletePlan] = useState(false);
+  const [confirmDeleteDate, setConfirmDeleteDate] = useState<string | null>(null);
+  const [editingLine, setEditingLine] = useState<{
+    mealId: string;
+    itemId: string;
+    nextLotId: string;
+    nextGrams: string;
+    error: string | null;
+  } | null>(null);
 
   // We pull each active plan together with its meals in one trip so the screen updates smoothly without extra redraws.
   const activeDogId = activeDog?.id ?? null;
@@ -42,11 +65,18 @@ export function PlannerView() {
       [db, activeDogId],
     ) ?? [];
 
-  // We read only unreserved stock packs in this household so manual planning also respects strict stock-only rules.
-  const householdStockState = useLiveQuery(
+  const dogRestrictions =
+    useLiveQuery(
+      async () =>
+        activeDogId ? await db.dogRestrictions.where('dogId').equals(activeDogId).toArray() : [],
+      [db, activeDogId],
+    ) ?? [];
+
+  // We read household stock together with active reservations so both manual add and swap pickers stay strictly stock-only.
+  const householdStockBundle = useLiveQuery(
     async () => {
       if (!activeHouseholdId) {
-        return [];
+        return { lots: [], activeReservations: [] };
       }
       const [lots, activeReservations] = await Promise.all([
         db.stockLots
@@ -60,25 +90,50 @@ export function PlannerView() {
           .filter((r) => r.status === 'ACTIVE')
           .toArray(),
       ]);
-      const reservedMap = buildReservedGramsByLotMap(activeReservations);
-      return lots
-        .map((lot) => ({
-          lot,
-          availableGrams: computeAvailableStockGrams(lot, reservedMap),
-        }))
-        .filter((row) => row.availableGrams > 0);
+      return { lots, activeReservations };
     },
     [db, activeHouseholdId],
   );
 
-  const availableStockLots = useMemo(() => householdStockState ?? [], [householdStockState]);
+  const rawHouseholdLots = useMemo(
+    () => householdStockBundle?.lots ?? [],
+    [householdStockBundle?.lots],
+  );
+  const allHouseholdActiveReservations = useMemo(
+    () => householdStockBundle?.activeReservations ?? [],
+    [householdStockBundle?.activeReservations],
+  );
 
   // We reuse the full repository catalog context (including recipes, commercial mixes, and depleted lots)
-  // so the rotation cooldown banner always matches the planner engine (CQ-9).
+  // so the rotation cooldown banner, swap picker, and nutrition totals always match the planner engine (CQ-9).
   const fullEligibilityCtx = useLiveQuery(
     async () => (activeHouseholdId ? await repo.buildEligibilityContext(activeHouseholdId) : null),
-    [repo, activeHouseholdId, recentSnapshots.length, availableStockLots.length],
+    [repo, activeHouseholdId, recentSnapshots.length, rawHouseholdLots.length],
   );
+
+  // We filter manual stock choices to unexpired, unreserved, eligible packs matching the active dog's diet style.
+  const availableStockLots = useMemo(() => {
+    const reservedMap = buildReservedGramsByLotMap(allHouseholdActiveReservations);
+    const startDay = startDate.slice(0, 10);
+    return rawHouseholdLots
+      .map((lot) => ({
+        lot,
+        availableGrams: computeAvailableStockGrams(lot, reservedMap),
+      }))
+      .filter((row) => {
+        if (row.availableGrams <= 0 || row.lot.expiresAt.slice(0, 10) < startDay) {
+          return false;
+        }
+        if (!fullEligibilityCtx || !activeDog) {
+          return true;
+        }
+        const verdict = checkEligibility('STOCK_LOT', row.lot.id, dogRestrictions, fullEligibilityCtx);
+        if (!verdict.canAutoPlan) {
+          return false;
+        }
+        return stockLotMatchesDogDietStyle(row.lot, activeDog, fullEligibilityCtx);
+      });
+  }, [rawHouseholdLots, allHouseholdActiveReservations, startDate, fullEligibilityCtx, activeDog, dogRestrictions]);
 
   const rotationSummary = useMemo(() => {
     if (!fullEligibilityCtx) {
@@ -129,8 +184,61 @@ export function PlannerView() {
   );
 
   const activePlan = planData?.activePlan ?? null;
-  const plannedMeals = planData?.plannedMeals ?? [];
+  const plannedMeals = useMemo(() => planData?.plannedMeals ?? [], [planData?.plannedMeals]);
   const activePlanId = activePlan?.id ?? null;
+
+  // We group planned meals by date and compute deterministic daily and plan-wide macro/nutrition totals.
+  const groupedDays = useMemo(() => {
+    const byDate = new Map<string, PlannedMeal[]>();
+    for (const meal of plannedMeals) {
+      const dateKey = meal.plannedDate.slice(0, 10);
+      const list = byDate.get(dateKey) ?? [];
+      list.push(meal);
+      byDate.set(dateKey, list);
+    }
+    return Array.from(byDate.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, dayMeals]) => {
+        const sortedMeals = [...dayMeals].sort((a, b) => a.mealSlot - b.mealSlot);
+        const lines = sortedMeals.flatMap((m) =>
+          m.items.map((item) => ({
+            refKind: item.refKind,
+            refId: item.refId,
+            grams: item.grams,
+          })),
+        );
+        const nutrition = fullEligibilityCtx
+          ? aggregateMealNutrients(lines, fullEligibilityCtx)
+          : null;
+        return { date, meals: sortedMeals, nutrition };
+      });
+  }, [plannedMeals, fullEligibilityCtx]);
+
+  const planNutritionSummary = useMemo(() => {
+    if (!fullEligibilityCtx || groupedDays.length === 0) {
+      return null;
+    }
+    const allLines = plannedMeals.flatMap((m) =>
+      m.items.map((item) => ({
+        refKind: item.refKind,
+        refId: item.refId,
+        grams: item.grams,
+      })),
+    );
+    if (allLines.length === 0) {
+      return null;
+    }
+    const agg = aggregateMealNutrients(allLines, fullEligibilityCtx);
+    const days = Math.max(1, groupedDays.length);
+    return {
+      days,
+      dailyGrams: Math.round(agg.totalGrams / days),
+      dailyKcal: Math.round(agg.nutrients.energy_kcal.knownTotal / days),
+      dailyProtein: Math.round((agg.nutrients.protein_g.knownTotal / days) * 10) / 10,
+      dailyFat: Math.round((agg.nutrients.fat_g.knownTotal / days) * 10) / 10,
+      caP: agg.caToPRatio !== null ? `${agg.caToPRatio}:1` : t('app.unknown'),
+    };
+  }, [fullEligibilityCtx, groupedDays, plannedMeals, t]);
 
   const activePlanReservations =
     useLiveQuery(
@@ -215,6 +323,73 @@ export function PlannerView() {
     setBusy(true);
     try {
       await repo.releasePlanReservations(currentUser.id, activePlan.id);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeletePlan = async () => {
+    if (!activePlan) return;
+    setBusy(true);
+    try {
+      await repo.deleteMealPlan(currentUser.id, activePlan.id);
+      setConfirmDeletePlan(false);
+      setConfirmDeleteDate(null);
+      setEditingLine(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteDay = async (plannedDate: string) => {
+    if (!activePlan) return;
+    setBusy(true);
+    try {
+      await repo.deletePlannedDay(currentUser.id, activePlan.id, plannedDate);
+      setConfirmDeleteDate(null);
+      setEditingLine(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openSwapEditor = (meal: PlannedMeal, item: PlannedMealItem) => {
+    setEditingLine({
+      mealId: meal.id,
+      itemId: item.id,
+      nextLotId: item.refKind === 'STOCK_LOT' ? item.refId : '',
+      nextGrams: String(item.grams),
+      error: null,
+    });
+  };
+
+  const handleSaveSwap = async (meal: PlannedMeal, item: PlannedMealItem, maxAvailableGrams: number) => {
+    if (!activePlan || !editingLine) return;
+    const parsedGrams = Math.round(Number(editingLine.nextGrams) * 10) / 10;
+    if (!Number.isFinite(parsedGrams) || parsedGrams <= 0) {
+      setEditingLine((prev) => (prev ? { ...prev, error: t('planner.swapOverLimitError', { max: maxAvailableGrams }) } : null));
+      return;
+    }
+    if (parsedGrams > maxAvailableGrams + 1e-6) {
+      setEditingLine((prev) =>
+        prev ? { ...prev, error: t('planner.swapOverLimitError', { max: maxAvailableGrams }) } : null,
+      );
+      return;
+    }
+    setBusy(true);
+    try {
+      await repo.updatePlannedMealItem(currentUser.id, {
+        mealPlanId: activePlan.id,
+        plannedMealId: meal.id,
+        itemId: item.id,
+        nextStockLotId: editingLine.nextLotId,
+        nextGrams: parsedGrams,
+      });
+      setEditingLine(null);
+    } catch (err) {
+      setEditingLine((prev) =>
+        prev ? { ...prev, error: err instanceof Error ? err.message : String(err) } : null,
+      );
     } finally {
       setBusy(false);
     }
@@ -392,6 +567,39 @@ export function PlannerView() {
                     </button>
                   )
                 )}
+                {confirmDeletePlan ? (
+                  <span className="inline-flex flex-wrap items-center gap-1.5" role="alert">
+                    <span className="text-xs font-medium" style={{ color: 'var(--text-danger)' }}>
+                      {t('planner.deletePlanConfirmPrompt')}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleDeletePlan()}
+                      className="aura-btn-primary text-xs"
+                    >
+                      {t('app.confirmAction')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeletePlan(false)}
+                      className="aura-btn-secondary text-xs"
+                    >
+                      {t('app.cancel')}
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmDeletePlan(true)}
+                    className="aura-btn-secondary"
+                    style={{ borderColor: 'var(--text-danger)', color: 'var(--text-danger)' }}
+                  >
+                    <Trash2 size={16} aria-hidden="true" />
+                    <span>{t('planner.deletePlanCta')}</span>
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -440,11 +648,26 @@ export function PlannerView() {
       {/* Active Weekly Plan Grid + Manual Add */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <section className="aura-card p-5 lg:col-span-2">
-          <div className="mb-3 flex items-center justify-between">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="m-0 inline-flex items-center gap-2 text-lg font-bold">
               <CalendarCheck size={18} aria-hidden="true" />
               <span>{activePlan ? activePlan.title : t('planner.title')}</span>
             </h2>
+            {planNutritionSummary && (
+              <p
+                className="m-0 text-xs font-medium tabular-nums"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {t('planner.planNutritionSummary', {
+                  days: planNutritionSummary.days,
+                  grams: planNutritionSummary.dailyGrams,
+                  kcal: planNutritionSummary.dailyKcal,
+                  protein: planNutritionSummary.dailyProtein,
+                  fat: planNutritionSummary.dailyFat,
+                  caP: planNutritionSummary.caP,
+                })}
+              </p>
+            )}
           </div>
 
           {hasEmptyStockPlan ? (
@@ -467,52 +690,334 @@ export function PlannerView() {
                 {t('planner.goToStockCta')}
               </button>
             </div>
-          ) : plannedMeals.length === 0 ? (
+          ) : groupedDays.length === 0 ? (
             <p className="m-0 text-sm" style={{ color: 'var(--text-muted)' }}>
               {t('planner.noPlans')}
             </p>
           ) : (
-            <div className="space-y-3">
-              {plannedMeals.map((meal) => (
-                <div
-                  key={meal.id}
-                  className="rounded-lg border p-3.5"
-                  style={{
-                    borderColor: meal.needsReview
-                      ? 'var(--safety-forbidden-bg)'
-                      : 'var(--border-subtle)',
-                    backgroundColor: 'var(--bg-elevated)',
-                  }}
-                >
-                  <div className="mb-1.5 flex items-center justify-between text-xs font-semibold">
-                    <span>
-                      {meal.plannedDate} |{' '}
-                      {meal.slotName ? meal.slotName : `${t('planner.slotLabel')} ${meal.mealSlot}`}
-                    </span>
-                    {meal.needsReview && (
-                      <span style={{ color: 'var(--text-danger)' }}>
-                        {t('planner.needsReviewItemPrefix')}: {meal.reviewReason}
-                      </span>
-                    )}
-                  </div>
-                  {meal.items.length === 0 ? (
-                    <p className="m-0 text-xs" style={{ color: 'var(--text-muted)' }}>
-                      {t('planner.slotStockShortfall')}
-                    </p>
-                  ) : (
-                    <ul className="m-0 list-none space-y-1.5 p-0 text-sm">
-                      {meal.items.map((item) => (
-                        <li key={item.id} className="flex flex-wrap items-center justify-between gap-2">
-                          <span>
-                            {item.label} - <strong className="font-display tabular-nums">{item.grams} g</strong>
-                          </span>
-                          <SafetyBadge status={item.eligibilityAtPlanTime} />
-                        </li>
+            <div className="space-y-4">
+              {groupedDays.map((day) => {
+                const dayGrams = day.nutrition ? Math.round(day.nutrition.totalGrams) : 0;
+                const dayKcal = day.nutrition
+                  ? Math.round(day.nutrition.nutrients.energy_kcal.knownTotal)
+                  : 0;
+                const dayProtein = day.nutrition
+                  ? Math.round(day.nutrition.nutrients.protein_g.knownTotal * 10) / 10
+                  : 0;
+                const dayFat = day.nutrition
+                  ? Math.round(day.nutrition.nutrients.fat_g.knownTotal * 10) / 10
+                  : 0;
+                const dayCaP =
+                  day.nutrition && day.nutrition.caToPRatio !== null
+                    ? `${day.nutrition.caToPRatio}:1`
+                    : t('app.unknown');
+
+                return (
+                  <article
+                    key={day.date}
+                    className="rounded-lg border p-3.5"
+                    style={{
+                      borderColor: day.meals.some((m) => m.needsReview)
+                        ? 'var(--safety-forbidden-bg)'
+                        : 'var(--border-subtle)',
+                      backgroundColor: 'var(--bg-elevated)',
+                    }}
+                  >
+                    <div
+                      className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b pb-2"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <div>
+                        <h3 className="m-0 font-display text-sm font-bold">{day.date}</h3>
+                        {dayGrams > 0 && (
+                          <p
+                            className="m-0 mt-0.5 text-xs tabular-nums"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
+                            {t('planner.dayNutritionSummary', {
+                              grams: dayGrams,
+                              kcal: dayKcal,
+                              protein: dayProtein,
+                              fat: dayFat,
+                              caP: dayCaP,
+                            })}
+                          </p>
+                        )}
+                      </div>
+
+                      {confirmDeleteDate === day.date ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDeleteDay(day.date)}
+                            className="aura-btn-primary text-xs"
+                          >
+                            {t('app.confirmAction')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteDate(null)}
+                            className="aura-btn-secondary text-xs"
+                          >
+                            {t('app.cancel')}
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          aria-label={t('planner.deleteDayAria', { date: day.date })}
+                          onClick={() => setConfirmDeleteDate(day.date)}
+                          className="aura-btn-secondary text-xs"
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
+                          <span>{t('planner.deleteDayCta')}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {day.meals.map((meal) => (
+                        <div key={meal.id} className="space-y-1.5">
+                          <div className="flex items-center justify-between text-xs font-semibold">
+                            <span>
+                              {meal.slotName
+                                ? meal.slotName
+                                : `${t('planner.slotLabel')} ${meal.mealSlot}`}
+                            </span>
+                            {meal.needsReview && (
+                              <span style={{ color: 'var(--text-danger)' }}>
+                                {t('planner.needsReviewItemPrefix')}: {meal.reviewReason}
+                              </span>
+                            )}
+                          </div>
+                          {meal.items.length === 0 ? (
+                            <p className="m-0 text-xs" style={{ color: 'var(--text-muted)' }}>
+                              {t('planner.slotStockShortfall')}
+                            </p>
+                          ) : (
+                            <ul className="m-0 list-none space-y-2 p-0 text-sm">
+                              {meal.items.map((item) => {
+                                const isEditing =
+                                  editingLine?.mealId === meal.id &&
+                                  editingLine?.itemId === item.id;
+                                const swapCandidates =
+                                  isEditing && activePlan && fullEligibilityCtx
+                                    ? getEligibleSwapCandidates({
+                                        dog: activeDog,
+                                        restrictions: dogRestrictions,
+                                        stockLots: rawHouseholdLots,
+                                        activeReservations: allHouseholdActiveReservations,
+                                        ctx: fullEligibilityCtx,
+                                        mealPlanId: activePlan.id,
+                                        plannedMealId: meal.id,
+                                        plannedDate: meal.plannedDate,
+                                        currentItem: item,
+                                      })
+                                    : [];
+                                const selectedCandidate =
+                                  swapCandidates.find((c) => c.lot.id === editingLine?.nextLotId) ??
+                                  swapCandidates[0] ??
+                                  null;
+
+                                return (
+                                  <li
+                                    key={item.id}
+                                    className="rounded-md border px-2.5 py-2"
+                                    style={{
+                                      borderColor: 'var(--border-subtle)',
+                                      backgroundColor: 'var(--bg-canvas)',
+                                    }}
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span>
+                                        {item.label} -{' '}
+                                        <strong className="font-display tabular-nums">
+                                          {item.grams} g
+                                        </strong>
+                                      </span>
+                                      <div className="flex items-center gap-2">
+                                        <SafetyBadge status={item.eligibilityAtPlanTime} />
+                                        {!isEditing && (
+                                          <button
+                                            type="button"
+                                            disabled={busy}
+                                            onClick={() => openSwapEditor(meal, item)}
+                                            className="aura-btn-secondary text-xs"
+                                          >
+                                            <ArrowLeftRight size={13} aria-hidden="true" />
+                                            <span>{t('planner.swapItemCta')}</span>
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    {isEditing && editingLine && (
+                                      <div
+                                        className="mt-2.5 space-y-2 border-t pt-2.5"
+                                        style={{ borderColor: 'var(--border-subtle)' }}
+                                      >
+                                        {swapCandidates.length === 0 ? (
+                                          <div className="flex items-center justify-between gap-2">
+                                            <p
+                                              className="m-0 text-xs"
+                                              style={{ color: 'var(--text-muted)' }}
+                                            >
+                                              {t('planner.swapNoCandidates')}
+                                            </p>
+                                            <button
+                                              type="button"
+                                              onClick={() => setEditingLine(null)}
+                                              className="aura-btn-secondary text-xs"
+                                            >
+                                              {t('app.cancel')}
+                                            </button>
+                                          </div>
+                                        ) : (
+                                          <>
+                                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                              <div className="sm:col-span-2">
+                                                {swapCandidates.length > 7 ? (
+                                                  <SearchableSelect
+                                                    id={`swap-select-${item.id}`}
+                                                    label={t('planner.swapCandidateLabel')}
+                                                    options={swapCandidates.map((c) => ({
+                                                      id: c.lot.id,
+                                                      label: c.lot.label,
+                                                      sublabel: `${c.availableGrams} g`,
+                                                    }))}
+                                                    value={selectedCandidate?.lot.id ?? ''}
+                                                    onChange={(val) =>
+                                                      setEditingLine((prev) =>
+                                                        prev
+                                                          ? { ...prev, nextLotId: val, error: null }
+                                                          : null,
+                                                      )
+                                                    }
+                                                  />
+                                                ) : (
+                                                  <div className="flex flex-col gap-1">
+                                                    <label
+                                                      htmlFor={`swap-select-${item.id}`}
+                                                      className="text-xs font-medium"
+                                                    >
+                                                      {t('planner.swapCandidateLabel')}
+                                                    </label>
+                                                    <select
+                                                      id={`swap-select-${item.id}`}
+                                                      value={selectedCandidate?.lot.id ?? ''}
+                                                      onChange={(e) =>
+                                                        setEditingLine((prev) =>
+                                                          prev
+                                                            ? {
+                                                                ...prev,
+                                                                nextLotId: e.target.value,
+                                                                error: null,
+                                                              }
+                                                            : null,
+                                                        )
+                                                      }
+                                                      className="aura-input text-xs"
+                                                    >
+                                                      {swapCandidates.map((c) => (
+                                                        <option key={c.lot.id} value={c.lot.id}>
+                                                          {c.lot.label} ({c.availableGrams} g)
+                                                        </option>
+                                                      ))}
+                                                    </select>
+                                                  </div>
+                                                )}
+                                              </div>
+                                              <div className="flex flex-col gap-1">
+                                                <label
+                                                  htmlFor={`swap-grams-${item.id}`}
+                                                  className="text-xs font-medium"
+                                                >
+                                                  {t('planner.manualGramsLabel')}
+                                                </label>
+                                                <input
+                                                  id={`swap-grams-${item.id}`}
+                                                  type="number"
+                                                  min={1}
+                                                  max={selectedCandidate?.availableGrams ?? 1}
+                                                  value={editingLine.nextGrams}
+                                                  onChange={(e) =>
+                                                    setEditingLine((prev) =>
+                                                      prev
+                                                        ? {
+                                                            ...prev,
+                                                            nextGrams: e.target.value,
+                                                            error: null,
+                                                          }
+                                                        : null,
+                                                    )
+                                                  }
+                                                  className="aura-input text-xs tabular-nums"
+                                                />
+                                              </div>
+                                            </div>
+
+                                            {selectedCandidate && (
+                                              <p
+                                                className="m-0 text-xs tabular-nums"
+                                                style={{ color: 'var(--text-muted)' }}
+                                              >
+                                                {t('planner.swapAvailableHint', {
+                                                  grams: selectedCandidate.availableGrams,
+                                                })}
+                                              </p>
+                                            )}
+
+                                            {editingLine.error && (
+                                              <p
+                                                className="m-0 text-xs font-medium"
+                                                style={{ color: 'var(--text-danger)' }}
+                                                role="alert"
+                                              >
+                                                {editingLine.error}
+                                              </p>
+                                            )}
+
+                                            <div className="flex items-center gap-2">
+                                              <button
+                                                type="button"
+                                                disabled={busy || !selectedCandidate}
+                                                onClick={() =>
+                                                  selectedCandidate &&
+                                                  void handleSaveSwap(
+                                                    meal,
+                                                    item,
+                                                    selectedCandidate.availableGrams,
+                                                  )
+                                                }
+                                                className="aura-btn-primary text-xs"
+                                              >
+                                                {t('app.save')}
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => setEditingLine(null)}
+                                                className="aura-btn-secondary text-xs"
+                                              >
+                                                {t('app.cancel')}
+                                              </button>
+                                            </div>
+                                          </>
+                                        )}
+                                      </div>
+                                    )}
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          )}
+                        </div>
                       ))}
-                    </ul>
-                  )}
-                </div>
-              ))}
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )}
         </section>

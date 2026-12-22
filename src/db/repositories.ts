@@ -19,6 +19,7 @@ import { computeAvailableStockGrams } from '../domain/ilpSolver';
 import {
   generateShoppingListFromPlan,
   generateWeeklyPlan,
+  getEligibleSwapCandidates,
   optimizeMealPlan,
 } from '../domain/mealPlanner';
 import { aggregateMealNutrients, extractMealProvenance } from '../domain/nutritionEngine';
@@ -1721,6 +1722,9 @@ export class BarfiqRepository {
         if (!lot || lot.householdId !== input.householdId) {
           throw new Error('STOCK_ONLY_REQUIRED: Zvolená skladová šarže nebyla v domácnosti nalezena.');
         }
+        if (lot.expiresAt.slice(0, 10) < input.plannedDate.slice(0, 10)) {
+          throw new Error('STOCK_LOT_EXPIRED: Zvolená skladová šarže má expiraci před datem plánovaného krmení.');
+        }
 
         const activeLocks = await this.db.stockReservations
           .where('stockLotId')
@@ -1807,6 +1811,354 @@ export class BarfiqRepository {
     );
 
     return { plan, meal };
+  }
+
+  // We delete every planned meal for one calendar day and atomically release only that day's ACTIVE stock locks.
+  // Historical feeding snapshots and CONSUMED locks are never touched.
+  async deletePlannedDay(
+    actorUserId: string,
+    mealPlanId: string,
+    plannedDate: string,
+  ): Promise<{ deletedMealIds: string[]; releasedReservationCount: number }> {
+    await this.requireLegalConsent(actorUserId);
+    const plan = await this.db.mealPlans.get(mealPlanId);
+    if (!plan) {
+      return { deletedMealIds: [], releasedReservationCount: 0 };
+    }
+    await this.requireHouseholdRole(plan.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const targetDay = plannedDate.slice(0, 10);
+    let deletedMealIds: string[] = [];
+    let releasedReservationCount = 0;
+
+    await this.db.transaction(
+      'rw',
+      [this.db.mealPlans, this.db.plannedMeals, this.db.stockReservations, this.db.syncQueue],
+      async () => {
+        const dayMeals = await this.db.plannedMeals
+          .where('mealPlanId')
+          .equals(mealPlanId)
+          .filter((m) => m.plannedDate.slice(0, 10) === targetDay)
+          .toArray();
+        if (dayMeals.length === 0) {
+          return;
+        }
+
+        deletedMealIds = dayMeals.map((m) => m.id);
+        const mealIdSet = new Set(deletedMealIds);
+
+        const activeDayLocks = await this.db.stockReservations
+          .where('mealPlanId')
+          .equals(mealPlanId)
+          .filter(
+            (r) =>
+              r.status === 'ACTIVE' &&
+              r.plannedMealId !== null &&
+              mealIdSet.has(r.plannedMealId),
+          )
+          .toArray();
+
+        const ts = nowIso();
+        for (const lock of activeDayLocks) {
+          const releasedLock: StockReservation = {
+            ...lock,
+            status: 'RELEASED',
+            syncStatus: 'PENDING_UPLOAD',
+          };
+          await this.db.stockReservations.put(releasedLock);
+          await this.enqueueSync(
+            'stock_reservations',
+            releasedLock.id,
+            'UPSERT',
+            releasedLock,
+            `release-day:${releasedLock.id}:${ts}`,
+          );
+        }
+        releasedReservationCount = activeDayLocks.length;
+
+        await this.db.plannedMeals.bulkDelete(deletedMealIds);
+        for (const mealId of deletedMealIds) {
+          await this.enqueueSync('planned_meals', mealId, 'DELETE', { id: mealId });
+        }
+
+        const updatedPlan: MealPlan = {
+          ...plan,
+          version: plan.version + 1,
+          updatedAt: ts,
+          syncStatus: 'PENDING_UPLOAD',
+        };
+        await this.db.mealPlans.put(updatedPlan);
+        await this.enqueueSync('meal_plans', updatedPlan.id, 'UPSERT', updatedPlan);
+      },
+    );
+
+    return { deletedMealIds, releasedReservationCount };
+  }
+
+  // We delete an entire meal plan and its planned meals while atomically releasing every ACTIVE lock
+  // and preserving all CONSUMED reservations and immutable feeding snapshots.
+  async deleteMealPlan(
+    actorUserId: string,
+    mealPlanId: string,
+  ): Promise<{ deletedMealCount: number; releasedReservationCount: number }> {
+    await this.requireLegalConsent(actorUserId);
+    const plan = await this.db.mealPlans.get(mealPlanId);
+    if (!plan) {
+      return { deletedMealCount: 0, releasedReservationCount: 0 };
+    }
+    await this.requireHouseholdRole(plan.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    let deletedMealCount = 0;
+    let releasedReservationCount = 0;
+
+    await this.db.transaction(
+      'rw',
+      [this.db.mealPlans, this.db.plannedMeals, this.db.stockReservations, this.db.syncQueue],
+      async () => {
+        const [meals, activeLocks] = await Promise.all([
+          this.db.plannedMeals.where('mealPlanId').equals(mealPlanId).toArray(),
+          this.db.stockReservations
+            .where('mealPlanId')
+            .equals(mealPlanId)
+            .filter((r) => r.status === 'ACTIVE')
+            .toArray(),
+        ]);
+
+        for (const lock of activeLocks) {
+          await this.db.stockReservations.update(lock.id, {
+            status: 'RELEASED',
+            syncStatus: 'PENDING_UPLOAD',
+          });
+        }
+        releasedReservationCount = activeLocks.length;
+
+        if (activeLocks.length > 0) {
+          await this.enqueueSync(
+            'stock_reservations',
+            mealPlanId,
+            'RELEASE_PLAN_RESERVATIONS',
+            { p_household_id: plan.householdId, p_meal_plan_id: mealPlanId },
+          );
+        }
+
+        const mealIds = meals.map((m) => m.id);
+        deletedMealCount = mealIds.length;
+        if (mealIds.length > 0) {
+          await this.db.plannedMeals.bulkDelete(mealIds);
+          for (const mealId of mealIds) {
+            await this.enqueueSync('planned_meals', mealId, 'DELETE', { id: mealId });
+          }
+        }
+
+        await this.db.mealPlans.delete(mealPlanId);
+        await this.enqueueSync('meal_plans', mealPlanId, 'DELETE', { id: mealPlanId });
+      },
+    );
+
+    return { deletedMealCount, releasedReservationCount };
+  }
+
+  // We swap a planned meal line to another same-category eligible in-stock pack or adjust its grams,
+  // atomically releasing the old lock and acquiring the new lock without ever oversubscribing household stock.
+  async updatePlannedMealItem(
+    actorUserId: string,
+    input: {
+      mealPlanId: string;
+      plannedMealId: string;
+      itemId: string;
+      nextStockLotId: string;
+      nextGrams: number;
+    },
+  ): Promise<{ meal: PlannedMeal; reservation: StockReservation }> {
+    await this.requireLegalConsent(actorUserId);
+    const plan = await this.db.mealPlans.get(input.mealPlanId);
+    if (!plan) {
+      throw new Error('Jídelníček nebyl nalezen.');
+    }
+    await this.requireHouseholdRole(plan.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const nextGrams = Math.round(input.nextGrams * 10) / 10;
+    if (!Number.isFinite(nextGrams) || nextGrams <= 0) {
+      throw new Error('Množství musí být kladné.');
+    }
+
+    const dog = await this.db.dogs.get(plan.dogId);
+    if (!dog) {
+      throw new Error('Pes nebyl nalezen.');
+    }
+
+    const [restrictions, ctx] = await Promise.all([
+      this.db.dogRestrictions.where('dogId').equals(dog.id).toArray(),
+      this.buildEligibilityContext(plan.householdId),
+    ]);
+
+    let updatedMeal!: PlannedMeal;
+    let newReservation!: StockReservation;
+
+    await this.db.transaction(
+      'rw',
+      [
+        this.db.mealPlans,
+        this.db.plannedMeals,
+        this.db.stockLots,
+        this.db.stockReservations,
+        this.db.syncQueue,
+      ],
+      async () => {
+        const [meal, stockLots, activeReservations] = await Promise.all([
+          this.db.plannedMeals.get(input.plannedMealId),
+          this.db.stockLots.where('householdId').equals(plan.householdId).toArray(),
+          this.db.stockReservations
+            .where('householdId')
+            .equals(plan.householdId)
+            .filter((r) => r.status === 'ACTIVE')
+            .toArray(),
+        ]);
+
+        if (!meal || meal.mealPlanId !== plan.id) {
+          throw new Error('Plánované krmení nebylo nalezeno.');
+        }
+        const targetItem = meal.items.find((i) => i.id === input.itemId);
+        if (!targetItem) {
+          throw new Error('Položka v plánovaném krmení nebyla nalezena.');
+        }
+
+        const freshCtx = {
+          ...ctx,
+          stockLotsById: Object.fromEntries(stockLots.map((l) => [l.id, l])),
+        };
+
+        const candidates = getEligibleSwapCandidates({
+          dog,
+          restrictions,
+          stockLots,
+          activeReservations,
+          ctx: freshCtx,
+          mealPlanId: plan.id,
+          plannedMealId: meal.id,
+          plannedDate: meal.plannedDate,
+          currentItem: targetItem,
+        });
+
+        const chosen = candidates.find((c) => c.lot.id === input.nextStockLotId);
+        if (!chosen) {
+          throw new Error(
+            'SWAP_CANDIDATE_INVALID: Zvolená položka není ve stejné kategorii, je mimo sklad nebo porušuje omezení psa.',
+          );
+        }
+
+        if (nextGrams > chosen.availableGrams + 1e-6) {
+          throw new Error(
+            `STOCK_RESERVATION_CONFLICT: Požadováno ${nextGrams} g, ale k dispozici je pouze ${chosen.availableGrams} g bez rezervace.`,
+          );
+        }
+
+        const ts = nowIso();
+
+        // Release only the edited item's own ACTIVE lock on its previous stock lot.
+        if (targetItem.refKind === 'STOCK_LOT') {
+          const ownLocks = activeReservations.filter(
+            (r) =>
+              r.mealPlanId === plan.id &&
+              r.plannedMealId === meal.id &&
+              r.stockLotId === targetItem.refId &&
+              r.status === 'ACTIVE',
+          );
+          let remainingToRelease = targetItem.grams;
+          for (const lock of ownLocks) {
+            if (remainingToRelease <= 1e-6) {
+              break;
+            }
+            if (lock.reservedGrams <= remainingToRelease + 1e-6) {
+              remainingToRelease -= lock.reservedGrams;
+              const releasedLock: StockReservation = {
+                ...lock,
+                status: 'RELEASED',
+                syncStatus: 'PENDING_UPLOAD',
+              };
+              await this.db.stockReservations.put(releasedLock);
+              await this.enqueueSync(
+                'stock_reservations',
+                releasedLock.id,
+                'UPSERT',
+                releasedLock,
+                `swap-release:${releasedLock.id}:${ts}`,
+              );
+            } else {
+              const reducedLock: StockReservation = {
+                ...lock,
+                reservedGrams: Math.round((lock.reservedGrams - remainingToRelease) * 10) / 10,
+                syncStatus: 'PENDING_UPLOAD',
+              };
+              remainingToRelease = 0;
+              await this.db.stockReservations.put(reducedLock);
+              await this.enqueueSync(
+                'stock_reservations',
+                reducedLock.id,
+                'UPSERT',
+                reducedLock,
+                `swap-reduce:${reducedLock.id}:${ts}`,
+              );
+            }
+          }
+        }
+
+        // Acquire the new atomic reservation lock for the swapped pack and weight.
+        const lockToken = `lock:${plan.id}:${meal.id}:${chosen.lot.id}:swap:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`;
+        newReservation = {
+          id: makeId('sres'),
+          householdId: plan.householdId,
+          stockLotId: chosen.lot.id,
+          mealPlanId: plan.id,
+          plannedMealId: meal.id,
+          dogId: dog.id,
+          reservedGrams: nextGrams,
+          status: 'ACTIVE',
+          lockToken,
+          createdAt: ts,
+          expiresAt: `${plan.endDate}T23:59:59Z`,
+          syncStatus: 'PENDING_UPLOAD',
+        };
+        await this.db.stockReservations.add(newReservation);
+
+        updatedMeal = {
+          ...meal,
+          items: meal.items.map((item) =>
+            item.id === targetItem.id
+              ? {
+                  ...item,
+                  refKind: 'STOCK_LOT',
+                  refId: chosen.lot.id,
+                  label: chosen.lot.label,
+                  grams: nextGrams,
+                  eligibilityAtPlanTime: chosen.eligibilityStatus,
+                }
+              : item,
+          ),
+        };
+        await this.db.plannedMeals.put(updatedMeal);
+
+        const updatedPlan: MealPlan = {
+          ...plan,
+          version: plan.version + 1,
+          updatedAt: ts,
+          syncStatus: 'PENDING_UPLOAD',
+        };
+        await this.db.mealPlans.put(updatedPlan);
+
+        await this.enqueueSync('meal_plans', updatedPlan.id, 'UPSERT', updatedPlan);
+        await this.enqueueSync('planned_meals', updatedMeal.id, 'UPSERT', updatedMeal);
+        await this.enqueueSync(
+          'stock_reservations',
+          newReservation.id,
+          'RESERVE_STOCK',
+          newReservation,
+          lockToken,
+        );
+      },
+    );
+
+    return { meal: updatedMeal, reservation: newReservation };
   }
 
   async generateAndSaveShoppingList(

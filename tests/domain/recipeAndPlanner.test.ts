@@ -965,4 +965,145 @@ describe('mealPlanner strict stock-only invariants', () => {
     expect(beefRow?.toBuyGrams).toBe(400);
     expect(beefRow?.isPurchased).toBe(false);
   });
+
+  it('drops mid-week expired lots and diet-style violations in optimizeMealPlan and never shrinks muscle for expired fish', () => {
+    // 1. Mid-week expired beef lot (valid on startDate 2026-12-07, expired before meal on 2026-12-10)
+    const midWeekBeef = makeLot('lot-midweek-beef', 'ing-beef-chuck', 1000, {
+      expiresAt: '2026-12-08T00:00:00Z',
+    });
+    // 2. Commercial beef mix lot when dog is MONOPROTEIN: LAMB
+    const commercialBeefLot = makeLot('lot-comm-beef', 'cat-imp-hovezi-s-droby-special', 1000, {
+      refKind: 'CATALOG_ITEM',
+      expiresAt: '2027-01-30T00:00:00Z',
+    });
+    // 3. Plant stock lot when dog is PREY_80_10_10
+    const carrotLot = makeLot('lot-prey-carrot', 'ing-carrot', 500, {
+      expiresAt: '2027-01-30T00:00:00Z',
+    });
+    // 4. Fresh lamb lot
+    const freshLamb = makeLot('lot-fresh-lamb', 'ing-lamb-shoulder', 1000, {
+      expiresAt: '2027-01-30T00:00:00Z',
+    });
+
+    const stockLots = [midWeekBeef, commercialBeefLot, carrotLot, freshLamb];
+    const ctx = makeContext(stockLots);
+
+    const monoPreyDog: Dog = {
+      ...sampleDog,
+      dietStyle: 'MONOPROTEIN',
+      monoproteinSource: 'LAMB',
+    };
+    const monoTargets = calculateDogNutritionalNeeds(monoPreyDog, '2026-12-07');
+
+    const optimizedMono = optimizeMealPlan(
+      [
+        {
+          id: 'm-opt-exp',
+          mealPlanId: 'p-opt-exp',
+          dogId: monoPreyDog.id,
+          plannedDate: '2026-12-10',
+          mealSlot: 1,
+          items: [
+            {
+              id: 'i-exp',
+              refKind: 'STOCK_LOT',
+              refId: midWeekBeef.id,
+              label: midWeekBeef.label,
+              grams: 200,
+              eligibilityAtPlanTime: 'SUITABLE',
+            },
+            {
+              id: 'i-comm',
+              refKind: 'STOCK_LOT',
+              refId: commercialBeefLot.id,
+              label: commercialBeefLot.label,
+              grams: 150,
+              eligibilityAtPlanTime: 'SUITABLE',
+            },
+          ],
+          needsReview: true,
+          reviewReason: 'Review',
+        },
+      ],
+      {
+        dog: monoPreyDog,
+        targets: monoTargets,
+        restrictions: [],
+        stockLots,
+        ctx,
+        startDate: '2026-12-07',
+        days: 4,
+        planId: 'p-opt-exp',
+      },
+    );
+
+    const keptIds = optimizedMono[0].items.map((i) => i.refId);
+    expect(keptIds).not.toContain(midWeekBeef.id);
+    expect(keptIds).not.toContain(commercialBeefLot.id);
+    expect(keptIds).toContain(freshLamb.id);
+
+    // PREY_80_10_10 must drop vegetable lots during optimizeMealPlan
+    const preyDog: Dog = { ...sampleDog, dietStyle: 'PREY_80_10_10' };
+    const preyTargets = calculateDogNutritionalNeeds(preyDog, '2026-12-07');
+    const optimizedPrey = optimizeMealPlan(
+      [
+        {
+          id: 'm-opt-prey',
+          mealPlanId: 'p-opt-prey',
+          dogId: preyDog.id,
+          plannedDate: '2026-12-07',
+          mealSlot: 1,
+          items: [
+            {
+              id: 'i-carrot',
+              refKind: 'STOCK_LOT',
+              refId: carrotLot.id,
+              label: carrotLot.label,
+              grams: 100,
+              eligibilityAtPlanTime: 'SUITABLE',
+            },
+          ],
+          needsReview: false,
+          reviewReason: null,
+        },
+      ],
+      {
+        dog: preyDog,
+        targets: preyTargets,
+        restrictions: [],
+        stockLots: [carrotLot, freshLamb],
+        ctx: makeContext([carrotLot, freshLamb]),
+        startDate: '2026-12-07',
+        days: 1,
+        planId: 'p-opt-prey',
+      },
+    );
+    expect(optimizedPrey[0].items.some((i) => i.refId === carrotLot.id)).toBe(false);
+
+    // Expired oily fish on day 2 must NOT shrink muscle meat allocation on day 2
+    const expiredFish = makeLot('lot-exp-fish', 'ing-salmon-fillet', 500, {
+      expiresAt: '2026-12-07T00:00:00Z',
+    });
+    const bigBeef = makeLot('lot-big-beef', 'ing-beef-chuck', 5000, {
+      expiresAt: '2027-01-30T00:00:00Z',
+    });
+    const fishPlanTargets = calculateDogNutritionalNeeds(sampleDog, '2026-12-07');
+    const fishPlan = generateWeeklyPlan({
+      dog: sampleDog,
+      targets: fishPlanTargets,
+      restrictions: [],
+      stockLots: [expiredFish, bigBeef],
+      ctx: makeContext([expiredFish, bigBeef]),
+      startDate: '2026-12-07',
+      days: 2,
+      planId: 'plan-fish-exp',
+    });
+    const day2Evening = fishPlan.meals.find(
+      (m) => m.plannedDate === '2026-12-08' && m.mealSlot === 2,
+    )!;
+    const expectedSlotMuscle = Math.max(10, Math.round(fishPlanTargets.barfBreakdownGrams.muscleMeat / 2));
+    const day2MuscleGrams = day2Evening.items.reduce((s, i) => s + i.grams, 0);
+    // Muscle should be allocated near full slotMuscle (within stepGrams=5), NOT shrunk by 35%
+    expect(day2MuscleGrams).toBeGreaterThanOrEqual(expectedSlotMuscle - 5);
+  });
 });

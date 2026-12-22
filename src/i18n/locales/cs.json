@@ -180,7 +180,18 @@
     "goToStockCta": "Přejít do zásob",
     "slotStockShortfall": "Nedostatek volných zásob pro tuto porci.",
     "manualStockSourceLabel": "Dostupná šarže ze skladu",
-    "manualNoStockHint": "Přidejte nejprve volnou zásobu v sekci Zásoby."
+    "manualNoStockHint": "Přidejte nejprve volnou zásobu v sekci Zásoby.",
+    "deletePlanCta": "Smazat plán",
+    "deletePlanConfirmPrompt": "Smazat celý plán a uvolnit aktivní zámky?",
+    "deleteDayCta": "Smazat den",
+    "deleteDayAria": "Smazat plánovaný den {{date}}",
+    "swapItemCta": "Upravit / vyměnit",
+    "swapCandidateLabel": "Náhrada ze skladu (stejná kategorie)",
+    "swapAvailableHint": "Volné ve skladu: {{grams}} g",
+    "swapNoCandidates": "Žádné další vhodné volné zásoby ve stejné kategorii.",
+    "swapOverLimitError": "Nelze zadat více než {{max}} g volných zásob.",
+    "dayNutritionSummary": "{{grams}} g | {{kcal}} kcal | B {{protein}} g | T {{fat}} g | Ca:P {{caP}}",
+    "planNutritionSummary": "Průměr plánu ({{days}} dní): {{grams}} g/den | {{kcal}} kcal/den | B {{protein}} g | T {{fat}} g | Ca:P {{caP}}"
   },
   "stock": {
     "title": "Domácí zásoby a výroba dávek",

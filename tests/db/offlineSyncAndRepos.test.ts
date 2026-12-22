@@ -690,4 +690,330 @@ describe('Offline-first Dexie repository, idempotent queue, and 90-day sync poli
     expect(pruned.prunedFeedingEvents).toBe(1);
     expect(await db.feedingEvents.get(oldFeed.event.id)).toBeUndefined();
   });
+
+  it('deletes a single planned day and releases only that day ACTIVE reservations while preserving other days', async () => {
+    const owner = await repo.registerLocalUser('delday@barfiq.cz', 'Petr');
+    await repo.acceptLegalConsent(owner.id, 'cs');
+    const hh = await repo.createHousehold(owner, 'Domov');
+    const dog = await repo.createDog(owner.id, {
+      householdId: hh.id,
+      name: 'Rex',
+      breedId: 'breed-border-collie',
+      sex: 'MALE',
+      birthDate: '2023-01-01',
+      isNeutered: false,
+      currentWeightKg: 20,
+      targetWeightKg: 20,
+      lifeStage: 'ADULT',
+      activityLevel: 'NORMAL',
+      bcs: 5,
+      mcs: 'NORMAL',
+      mealsPerDay: 2,
+    });
+    const freezer = (await db.storageLocations.where('householdId').equals(hh.id).toArray()).find(
+      (l) => l.locationType === 'FREEZER',
+    )!;
+    const beefLot = await repo.addStockLot(owner.id, {
+      householdId: hh.id,
+      storageLocationId: freezer.id,
+      locationType: 'FREEZER',
+      refKind: 'INGREDIENT',
+      refId: 'ing-beef-chuck',
+      label: 'Hovezi svalovina',
+      batchCode: 'DD-1',
+      initialGrams: 3000,
+      initialPortions: 10,
+      preparedAt: '2026-12-01T00:00:00Z',
+      expiresAt: '2027-01-20T00:00:00Z',
+    });
+
+    const generated = await repo.generateAndSaveWeeklyPlan(owner.id, dog.id, '2026-12-10', 3);
+    const day1Meals = generated.meals.filter((m) => m.plannedDate === '2026-12-10');
+    const day1MealIds = new Set(day1Meals.map((m) => m.id));
+    const day1ReservedGrams = generated.reservations
+      .filter((r) => r.plannedMealId && day1MealIds.has(r.plannedMealId))
+      .reduce((s, r) => s + r.reservedGrams, 0);
+    const totalBefore = generated.reservations.reduce((s, r) => s + r.reservedGrams, 0);
+    expect(day1ReservedGrams).toBeGreaterThan(0);
+
+    const res = await repo.deletePlannedDay(owner.id, generated.plan.id, '2026-12-10');
+    expect(res.deletedMealIds.sort()).toEqual(Array.from(day1MealIds).sort());
+    expect(res.releasedReservationCount).toBeGreaterThan(0);
+
+    const remainingMeals = await db.plannedMeals.where('mealPlanId').equals(generated.plan.id).toArray();
+    expect(remainingMeals.some((m) => m.plannedDate === '2026-12-10')).toBe(false);
+    expect(remainingMeals.some((m) => m.plannedDate === '2026-12-11')).toBe(true);
+    expect(remainingMeals.some((m) => m.plannedDate === '2026-12-12')).toBe(true);
+
+    const activeLocks = await db.stockReservations
+      .where('mealPlanId')
+      .equals(generated.plan.id)
+      .filter((r) => r.status === 'ACTIVE')
+      .toArray();
+    const totalAfter = activeLocks.reduce((s, r) => s + r.reservedGrams, 0);
+    expect(totalAfter).toBeCloseTo(totalBefore - day1ReservedGrams, 1);
+
+    const unreserved = await repo.getUnreservedStockLots(hh.id);
+    const beefAvail = unreserved.find((r) => r.lot.id === beefLot.id)!;
+    expect(beefAvail.availableGrams).toBeCloseTo(3000 - totalAfter, 1);
+  });
+
+  it('deletes a whole meal plan, releases ACTIVE reservations, and preserves CONSUMED records and feedingSnapshots', async () => {
+    const owner = await repo.registerLocalUser('delplan@barfiq.cz', 'Jana');
+    await repo.acceptLegalConsent(owner.id, 'cs');
+    const hh = await repo.createHousehold(owner, 'Domov');
+    const dog = await repo.createDog(owner.id, {
+      householdId: hh.id,
+      name: 'Mia',
+      breedId: 'breed-border-collie',
+      sex: 'FEMALE',
+      birthDate: '2023-01-01',
+      isNeutered: true,
+      currentWeightKg: 18,
+      targetWeightKg: 18,
+      lifeStage: 'ADULT',
+      activityLevel: 'NORMAL',
+      bcs: 5,
+      mcs: 'NORMAL',
+      mealsPerDay: 2,
+    });
+    const freezer = (await db.storageLocations.where('householdId').equals(hh.id).toArray()).find(
+      (l) => l.locationType === 'FREEZER',
+    )!;
+    const beefLot = await repo.addStockLot(owner.id, {
+      householdId: hh.id,
+      storageLocationId: freezer.id,
+      locationType: 'FREEZER',
+      refKind: 'INGREDIENT',
+      refId: 'ing-beef-chuck',
+      label: 'Hovezi balicek',
+      batchCode: 'DP-1',
+      initialGrams: 2000,
+      initialPortions: 8,
+      preparedAt: '2026-12-01T00:00:00Z',
+      expiresAt: '2027-01-20T00:00:00Z',
+    });
+
+    const generated = await repo.generateAndSaveWeeklyPlan(owner.id, dog.id, '2026-12-10', 3);
+    // Log one real feeding so a CONSUMED reservation and an immutable feedingSnapshot exist.
+    const logged = await repo.logFeedingEvent(owner.id, {
+      householdId: hh.id,
+      dogId: dog.id,
+      fedAt: '2026-12-10T08:00:00Z',
+      items: [
+        {
+          refKind: 'STOCK_LOT',
+          refId: beefLot.id,
+          label: beefLot.label,
+          grams: 200,
+          stockLotId: beefLot.id,
+        },
+      ],
+      notes: 'Ranni miska',
+      hadSafetyOverride: false,
+    });
+
+    const delRes = await repo.deleteMealPlan(owner.id, generated.plan.id);
+    expect(delRes.deletedMealCount).toBe(generated.meals.length);
+    expect(delRes.releasedReservationCount).toBeGreaterThan(0);
+
+    expect(await db.mealPlans.get(generated.plan.id)).toBeUndefined();
+    expect(await db.plannedMeals.where('mealPlanId').equals(generated.plan.id).count()).toBe(0);
+
+    const remainingActive = await db.stockReservations
+      .where('mealPlanId')
+      .equals(generated.plan.id)
+      .filter((r) => r.status === 'ACTIVE')
+      .count();
+    expect(remainingActive).toBe(0);
+
+    const consumedLocks = await db.stockReservations
+      .where('mealPlanId')
+      .equals(generated.plan.id)
+      .filter((r) => r.status === 'CONSUMED')
+      .toArray();
+    expect(consumedLocks.length).toBeGreaterThan(0);
+
+    // Immutable feedingSnapshot MUST remain completely intact!
+    expect(await db.feedingSnapshots.get(logged.snapshot.id)).toBeDefined();
+
+    // Sync queue has RELEASE_PLAN_RESERVATIONS and DELETE for meal_plans.
+    const queue = await db.syncQueue.toArray();
+    expect(queue.some((q) => q.operation === 'RELEASE_PLAN_RESERVATIONS' && q.entityId === generated.plan.id)).toBe(true);
+    expect(queue.some((q) => q.operation === 'DELETE' && q.entityTable === 'meal_plans' && q.entityId === generated.plan.id)).toBe(true);
+  });
+
+  it('swaps a planned meal ingredient only to same-category eligible in-stock lots, rejects over-allocation, and atomically swaps locks', async () => {
+    const owner = await repo.registerLocalUser('swap@barfiq.cz', 'Eva');
+    await repo.acceptLegalConsent(owner.id, 'cs');
+    const hh = await repo.createHousehold(owner, 'Domov');
+    const dog = await repo.createDog(owner.id, {
+      householdId: hh.id,
+      name: 'Baryk',
+      breedId: 'breed-border-collie',
+      sex: 'MALE',
+      birthDate: '2023-01-01',
+      isNeutered: false,
+      currentWeightKg: 20,
+      targetWeightKg: 20,
+      lifeStage: 'ADULT',
+      activityLevel: 'NORMAL',
+      bcs: 5,
+      mcs: 'NORMAL',
+      mealsPerDay: 2,
+    });
+    // Add POULTRY allergy so chicken muscle meat must be rejected as a swap candidate.
+    await repo.addDogRestriction(owner.id, {
+      dogId: dog.id,
+      householdId: hh.id,
+      restrictionType: 'CONFIRMED_ALLERGY',
+      targetKind: 'ALLERGEN_GROUP',
+      ingredientId: null,
+      allergenGroup: 'POULTRY',
+      notes: 'Alergie na drubez',
+    });
+
+    const freezer = (await db.storageLocations.where('householdId').equals(hh.id).toArray()).find(
+      (l) => l.locationType === 'FREEZER',
+    )!;
+    const beefLot = await repo.addStockLot(owner.id, {
+      householdId: hh.id,
+      storageLocationId: freezer.id,
+      locationType: 'FREEZER',
+      refKind: 'INGREDIENT',
+      refId: 'ing-beef-chuck',
+      label: 'Hovezi plec',
+      batchCode: 'SW-1',
+      initialGrams: 500,
+      initialPortions: 2,
+      preparedAt: '2026-12-01T00:00:00Z',
+      expiresAt: '2027-01-20T00:00:00Z',
+    });
+    const lambLot = await repo.addStockLot(owner.id, {
+      householdId: hh.id,
+      storageLocationId: freezer.id,
+      locationType: 'FREEZER',
+      refKind: 'INGREDIENT',
+      refId: 'ing-lamb-shoulder',
+      label: 'Jehneci plec',
+      batchCode: 'SW-2',
+      initialGrams: 300,
+      initialPortions: 2,
+      preparedAt: '2026-12-01T00:00:00Z',
+      expiresAt: '2027-01-25T00:00:00Z',
+    });
+    const chickenLot = await repo.addStockLot(owner.id, {
+      householdId: hh.id,
+      storageLocationId: freezer.id,
+      locationType: 'FREEZER',
+      refKind: 'INGREDIENT',
+      refId: 'ing-chicken-breast',
+      label: 'Kureci prsa',
+      batchCode: 'SW-3',
+      initialGrams: 500,
+      initialPortions: 2,
+      preparedAt: '2026-12-01T00:00:00Z',
+      expiresAt: '2027-01-25T00:00:00Z',
+    });
+    const liverLot = await repo.addStockLot(owner.id, {
+      householdId: hh.id,
+      storageLocationId: freezer.id,
+      locationType: 'FREEZER',
+      refKind: 'INGREDIENT',
+      refId: 'ing-beef-liver',
+      label: 'Hovezi jatra',
+      batchCode: 'SW-4',
+      initialGrams: 400,
+      initialPortions: 4,
+      preparedAt: '2026-12-01T00:00:00Z',
+      expiresAt: '2027-01-25T00:00:00Z',
+    });
+
+    // Create a manual planned meal with 200g beefLot.
+    const { plan, meal } = await repo.addManualPlannedMeal(owner.id, {
+      householdId: hh.id,
+      dogId: dog.id,
+      plannedDate: '2026-12-10',
+      mealSlot: 1,
+      refKind: 'STOCK_LOT',
+      refId: beefLot.id,
+      label: beefLot.label,
+      grams: 200,
+    });
+    const itemId = meal.items[0].id;
+
+    // 1. Rejects wrong-category swap (muscle -> liver).
+    await expect(
+      repo.updatePlannedMealItem(owner.id, {
+        mealPlanId: plan.id,
+        plannedMealId: meal.id,
+        itemId,
+        nextStockLotId: liverLot.id,
+        nextGrams: 150,
+      }),
+    ).rejects.toThrow(/SWAP_CANDIDATE_INVALID/);
+
+    // 2. Rejects forbidden allergen swap (muscle -> chicken).
+    await expect(
+      repo.updatePlannedMealItem(owner.id, {
+        mealPlanId: plan.id,
+        plannedMealId: meal.id,
+        itemId,
+        nextStockLotId: chickenLot.id,
+        nextGrams: 150,
+      }),
+    ).rejects.toThrow(/SWAP_CANDIDATE_INVALID/);
+
+    // 3. Rejects over-allocation on valid same-category lambLot (> 300g).
+    await expect(
+      repo.updatePlannedMealItem(owner.id, {
+        mealPlanId: plan.id,
+        plannedMealId: meal.id,
+        itemId,
+        nextStockLotId: lambLot.id,
+        nextGrams: 350,
+      }),
+    ).rejects.toThrow(/STOCK_RESERVATION_CONFLICT/);
+
+    // 4. Atomically swaps 200g beefLot -> 250g lambLot and updates reservations cleanly!
+    const swapped = await repo.updatePlannedMealItem(owner.id, {
+      mealPlanId: plan.id,
+      plannedMealId: meal.id,
+      itemId,
+      nextStockLotId: lambLot.id,
+      nextGrams: 250,
+    });
+    expect(swapped.meal.items[0].refId).toBe(lambLot.id);
+    expect(swapped.meal.items[0].grams).toBe(250);
+
+    const beefActiveLocks = await db.stockReservations
+      .where('stockLotId')
+      .equals(beefLot.id)
+      .filter((r) => r.status === 'ACTIVE')
+      .toArray();
+    const lambActiveLocks = await db.stockReservations
+      .where('stockLotId')
+      .equals(lambLot.id)
+      .filter((r) => r.status === 'ACTIVE')
+      .toArray();
+    expect(beefActiveLocks).toHaveLength(0);
+    expect(lambActiveLocks).toHaveLength(1);
+    expect(lambActiveLocks[0].reservedGrams).toBe(250);
+
+    // 5. Same-lot gram adjustment credits back its own 250g lock so increasing to 300g succeeds!
+    const adjusted = await repo.updatePlannedMealItem(owner.id, {
+      mealPlanId: plan.id,
+      plannedMealId: meal.id,
+      itemId,
+      nextStockLotId: lambLot.id,
+      nextGrams: 300,
+    });
+    expect(adjusted.meal.items[0].grams).toBe(300);
+    const lambLocksAfterAdjust = await db.stockReservations
+      .where('stockLotId')
+      .equals(lambLot.id)
+      .filter((r) => r.status === 'ACTIVE')
+      .toArray();
+    expect(lambLocksAfterAdjust.reduce((s, r) => s + r.reservedGrams, 0)).toBe(300);
+  });
 });

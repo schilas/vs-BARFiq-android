@@ -92,12 +92,14 @@ Every raw ingredient, commercial mix, recipe, or freezer batch displays an autom
 
 Open **Plánovač** (Planner).
 
-1. Pick a start date, optionally enable **Pouze dostupné zásoby (ILP)** to restrict allocations strictly to unreserved home stock, and click **Automaticky sestavit 7 dní**. BARFiq runs a deterministic Simplex/Branch-and-Bound solver with 1-5 day intelligent rotation penalties to force protein variety, respects your dog's diet style and meal slot routines, and creates real-time stock reservation locks so multi-dog or multi-plan schedules never double-book the same freezer pack.
+1. Pick a start date and click **Automaticky sestavit 7 dní**. BARFiq runs strictly in inventory-only mode (**Pouze dostupné zásoby (ILP)**) using a deterministic Simplex/Branch-and-Bound solver with 1-5 day intelligent rotation penalties to force protein variety, respects your dog's diet style and meal slot routines, and creates real-time stock reservation locks so multi-dog or multi-plan schedules never double-book the same freezer pack. When household stock cannot cover a category or day, BARFiq displays an explicit shortfall notice instead of fabricating unstocked catalog items.
 2. View active reservation locks directly in the planner header (or under **Zásoby** as Available vs. Reserved grams), and click **Uvolnit zámky** if you want to release a plan's locks early. Logging a stocked meal automatically consumes its reservation lock.
-3. Add custom meals manually or click **Optimalizovat plán** to replace flagged items after an allergy change.
-4. Click **Vytvořit nákupní seznam** to sum all safe ingredients needed for the plan and subtract unreserved safe stock.
-5. Use **Retrospektivní audit a korekční nákup (30-60 dní)** to audit immutable feeding snapshots from the past 30, 45, or 60 days for `Ca:P`, Zinc, Copper, or `EPA/DHA` deficits and single-protein overexposure (`>60%`), generating an allergen-safe corrective shopping list rounded up to retail pack sizes (such as `500 g`, `250 g`, or `100 g`).
-6. Check off purchased items and optionally type actual paid prices (pricing is strictly optional and never blocks planning).
+3. Review each day's card and its live macro/nutrition summary (grams, kcal, protein, fat, and Ca:P). Click **Upravit / vyměnit** on any planned meal line to swap the ingredient to another eligible, unexpired, in-stock pack from the exact same BARF category (muscle to muscle, bone to bone, liver to liver, secreting organ to secreting organ, or matching side category) and/or adjust grams within unreserved stock bounds.
+4. Use the two-step **Smazat den** action on any day card to delete only that day's planned meals and release only its active reservations, or use **Smazat plán** in the planner header (two-step confirmation) to delete the entire plan and release all its active reservations while preserving any `CONSUMED` records and historical feeding snapshots.
+5. Add custom meals manually from available household stock or click **Optimalizovat plán** to replace flagged items after an allergy change.
+6. Click **Vytvořit nákupní seznam** to sum all safe ingredients needed for the plan and subtract unreserved safe stock.
+7. Use **Retrospektivní audit a korekční nákup (30-60 dní)** to audit immutable feeding snapshots from the past 30, 45, or 60 days for `Ca:P`, Zinc, Copper, or `EPA/DHA` deficits and single-protein overexposure (`>60%`), generating an allergen-safe corrective shopping list rounded up to retail pack sizes (such as `500 g`, `250 g`, or `100 g`).
+8. Check off purchased items and optionally type actual paid prices (pricing is strictly optional and never blocks planning).
 
 ## Managing Freezer Stock and Batching Recipes
 
@@ -145,3 +147,4 @@ Open **Katalog a účet** (Catalog & Account).
 | 1.1.1 | 2026-12-22 | Vojtech Sildberger | Clarified commercial catalog availability in Stock/Planner and added Android APK upgrade cache-refresh note in Troubleshooting |
 | 1.2.0 | 2026-12-22 | Vojtech Sildberger | Documented CUSTOM diet style & manual macro/kcal overrides, interactive custom meal slot builder, 21-day rolling nutrition window, and community product composition v+1 / duplicate merge controls |
 | 1.3.0 | 2026-12-22 | Vojtech Sildberger | Documented Wave 1-4 audit UX & accessibility upgrades: auto-synced searchable food pickers, two-step confirmations for destructive/safety actions, removable recipe builder lines, honest password-reset validation, live Sync status notices, and WCAG 2.2 AA Light/Dark contrast & keyboard focus |
+| 1.4.0 | 2026-12-22 | Vojtech Sildberger | Documented strict stock-only meal planning, two-step Delete Day and Delete Plan controls, category-matched in-stock ingredient swap/gram adjustment, and live daily/plan nutrition summaries |

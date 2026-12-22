@@ -180,7 +180,18 @@
     "goToStockCta": "Go to Stock",
     "slotStockShortfall": "Insufficient unreserved stock for this meal slot.",
     "manualStockSourceLabel": "Available household stock lot",
-    "manualNoStockHint": "Add unreserved stock in the Stock tab first."
+    "manualNoStockHint": "Add unreserved stock in the Stock tab first.",
+    "deletePlanCta": "Delete plan",
+    "deletePlanConfirmPrompt": "Delete entire plan and release active locks?",
+    "deleteDayCta": "Delete day",
+    "deleteDayAria": "Delete planned day {{date}}",
+    "swapItemCta": "Edit / swap",
+    "swapCandidateLabel": "In-stock replacement (same category)",
+    "swapAvailableHint": "Available in stock: {{grams}} g",
+    "swapNoCandidates": "No other eligible unreserved stock in this category.",
+    "swapOverLimitError": "Cannot allocate more than {{max}} g of unreserved stock.",
+    "dayNutritionSummary": "{{grams}} g | {{kcal}} kcal | P {{protein}} g | F {{fat}} g | Ca:P {{caP}}",
+    "planNutritionSummary": "Plan average ({{days}} days): {{grams}} g/day | {{kcal}} kcal/day | P {{protein}} g | F {{fat}} g | Ca:P {{caP}}"
   },
   "stock": {
     "title": "Home Stock & Batch Production",
