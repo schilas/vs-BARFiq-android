@@ -1,0 +1,55 @@
+# We run automated security, type, lint, test, build, and secret-scanning gates on every push and pull request (CYB-5).
+name: CI & Security Gates
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies (frozen lockfile)
+        run: npm ci
+
+      - name: Dependency vulnerability audit (high/critical)
+        run: npm audit --audit-level=high
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: ESLint static analysis
+        run: npm run lint
+
+      - name: Unit, UI, and PGlite PostgreSQL 17 RLS test suite
+        run: npm test -- --pool=forks --poolOptions.forks.singleFork
+
+      - name: Production PWA build
+        run: npm run build
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

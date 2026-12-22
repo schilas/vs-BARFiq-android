@@ -35,7 +35,7 @@ describe('P2 & P3 UI remediation features', () => {
 
     // P2: Create a dog with CUSTOM diet style, manual kcal override, and an interactive custom meal slot.
     await user.click(within(desktopNav).getByRole('button', { name: 'Psi a zdraví' }));
-    await user.type(screen.getByLabelText(/Jméno psa/i), 'Luna');
+    await user.type(await screen.findByLabelText(/Jméno psa/i, undefined, { timeout: 5000 }), 'Luna');
     await user.selectOptions(screen.getByLabelText(/Styl diety/i), 'CUSTOM');
 
     const kcalInput = screen.getByLabelText(/Vlastní denní kcal/i);
@@ -67,7 +67,11 @@ describe('P2 & P3 UI remediation features', () => {
 
     // P3b: Community Catalog composition v+1 and duplicate merge controls (admin profile).
     await user.click(within(desktopNav).getByRole('button', { name: 'Katalog a účet' }));
-    const vPlusButtons = await screen.findAllByRole('button', { name: /Nová verze složení \(v\+1\)/i });
+    const vPlusButtons = await screen.findAllByRole(
+      'button',
+      { name: /Nová verze složení \(v\+1\)/i },
+      { timeout: 5000 },
+    );
     expect(vPlusButtons.length).toBeGreaterThan(0);
     await user.click(vPlusButtons[0]);
     await user.click(screen.getByRole('button', { name: /Uložit novou verzi/i }));

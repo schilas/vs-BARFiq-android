@@ -87,7 +87,7 @@ export function AuthAndConsentGate() {
         await signInLocal(email.trim(), displayName.trim() || email.split('@')[0]);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Přihlášení se nezdařilo.');
+      setError(err instanceof Error ? err.message : t('auth.signInFailed'));
     } finally {
       setBusy(false);
     }
@@ -97,7 +97,7 @@ export function AuthAndConsentGate() {
     setError(null);
     const client = getSupabaseClient();
     if (!client) {
-      setError('Google přihlášení vyžaduje připojený projekt Supabase (nastavíte v .env.local nebo v sekci Katalog a účet).');
+      setError(t('auth.googleRequiresCloud'));
       return;
     }
     const { error: oauthErr } = await client.auth.signInWithOAuth({ provider: 'google' });
@@ -108,9 +108,14 @@ export function AuthAndConsentGate() {
 
   const handlePasswordReset = async () => {
     setError(null);
+    setMessage(null);
+    if (!email.trim()) {
+      setError(t('auth.resetEmailRequired'));
+      return;
+    }
     const client = getSupabaseClient();
-    if (!client || !email.trim()) {
-      setMessage(t('auth.resetSent'));
+    if (!client) {
+      setError(t('auth.resetRequiresCloud'));
       return;
     }
     const { error: resetErr } = await client.auth.resetPasswordForEmail(email.trim());
@@ -124,7 +129,7 @@ export function AuthAndConsentGate() {
   // Step 2: Mandatory Legal Liability Waiver Gate (cannot be skipped)
   if (currentUser && !hasConsent) {
     return (
-      <div
+      <main
         className="flex min-h-[100dvh] items-center justify-center p-4"
         style={{
           background: 'linear-gradient(180deg, #0A5E4E 0%, #093B33 100%)',
@@ -198,13 +203,13 @@ export function AuthAndConsentGate() {
             <span>{t('consent.confirmCta')}</span>
           </button>
         </section>
-      </div>
+      </main>
     );
   }
 
   // Step 1: Authentication Screen
   return (
-    <div
+    <main
       className="flex min-h-[100dvh] items-center justify-center p-4"
       style={{
         background: 'linear-gradient(180deg, #0A5E4E 0%, #093B33 100%)',
@@ -311,7 +316,7 @@ export function AuthAndConsentGate() {
               />
               <button
                 type="button"
-                aria-label={showPassword ? 'Skrýt heslo' : 'Zobrazit heslo'}
+                aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
                 onClick={() => setShowPassword((prev) => !prev)}
                 className="absolute right-1.5 top-1/2 flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent"
                 style={{ color: 'var(--text-muted)' }}
@@ -322,12 +327,12 @@ export function AuthAndConsentGate() {
           </div>
 
           {error && (
-            <p className="m-0 text-sm font-medium" style={{ color: 'var(--safety-forbidden-bg)' }} role="alert">
+            <p className="m-0 text-sm font-medium" style={{ color: 'var(--text-danger)' }} role="alert">
               {error}
             </p>
           )}
           {message && (
-            <p className="m-0 text-sm font-medium" style={{ color: 'var(--aura-phthalo)' }}>
+            <p className="m-0 text-sm font-medium" style={{ color: 'var(--text-accent)' }} role="status">
               {message}
             </p>
           )}
@@ -372,6 +377,6 @@ export function AuthAndConsentGate() {
           </button>
         </div>
       </section>
-    </div>
+    </main>
   );
 }

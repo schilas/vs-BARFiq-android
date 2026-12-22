@@ -1,6 +1,7 @@
 /* We define AURA brand colors, Space Grotesk + Inter typography, Light/Dark themes, and accessible tactile motion. */
 /* Source: .agents/skills/brand-identity/resources/design-tokens.json */
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 :root {
   /* AURA Core Palette */
@@ -19,6 +20,10 @@
   --text-secondary: #223B3F;
   --text-muted: #465B5E;
   --text-on-brand: #F0EDE4;
+  /* Semantic foreground text colors verified >= 4.5:1 against Light Sand surfaces */
+  --text-accent: #0A5E4E;
+  --text-warning: #92400E;
+  --text-danger: #B91C1C;
   --border-subtle: rgba(7, 27, 30, 0.14);
   --border-strong: rgba(7, 27, 30, 0.28);
 
@@ -50,8 +55,18 @@
   --text-secondary: #D7D3C8;
   --text-muted: #A9B5B0;
   --text-on-brand: #F0EDE4;
+  /* Semantic foreground text colors verified >= 4.5:1 against Dark Forest/Onyx surfaces */
+  --text-accent: #8AE3CF;
+  --text-warning: #FCD34D;
+  --text-danger: #FCA5A5;
   --border-subtle: rgba(240, 237, 228, 0.16);
   --border-strong: rgba(216, 192, 138, 0.4);
+  --focus-ring: #D8C08A;
+}
+
+/* On Phthalo Green navigation bars, we switch the focus outline to Champagne Gold (>= 4.34:1) so keyboard focus is unmistakable in Light Mode. */
+header,
+nav {
   --focus-ring: #D8C08A;
 }
 

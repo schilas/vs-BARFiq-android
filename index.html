@@ -4,6 +4,11 @@
     <meta charset="UTF-8" />
     <!-- We allow mobile pinch-to-zoom and match the phone screen width cleanly for accessibility. -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- We enforce a strict Content Security Policy so scripts and network traffic stay locked to our app and Supabase. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.supabase.co; connect-src 'self' https://*.supabase.co wss://*.supabase.co; font-src 'self' data:; object-src 'none'; base-uri 'self';"
+    />
     <meta name="theme-color" content="#0A5E4E" />
     <meta name="description" content="BARFiq - Deterministický BARF deník a plánovač syrové stravy pro psy." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />

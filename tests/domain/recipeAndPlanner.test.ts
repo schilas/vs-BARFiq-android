@@ -841,4 +841,128 @@ describe('mealPlanner strict stock-only invariants', () => {
 
     expect(optimizedEmpty.flatMap((m) => m.items)).toHaveLength(0);
   });
+
+  it('never schedules a stock lot on meal dates after its expiration date (CQ-2)', () => {
+    const soonExpiringBeef: StockLot = {
+      id: 'lot-beef-day2',
+      householdId: sampleDog.householdId,
+      storageLocationId: 'loc-f',
+      locationType: 'FRIDGE',
+      refKind: 'INGREDIENT',
+      refId: 'ing-beef-chuck',
+      label: 'Expiring Beef Day 2',
+      batchCode: 'EXP-2',
+      initialGrams: 5000,
+      remainingGrams: 5000,
+      initialPortions: 10,
+      remainingPortions: 10,
+      preparedAt: '2026-12-01T00:00:00Z',
+      expiresAt: '2026-12-09T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+      version: 1,
+      syncStatus: 'SYNCED',
+    };
+    const ctx = makeContext([soonExpiringBeef]);
+    const targets = calculateDogNutritionalNeeds(sampleDog, '2026-12-07');
+
+    const plan = generateWeeklyPlan({
+      dog: sampleDog,
+      targets,
+      restrictions: [],
+      stockLots: [soonExpiringBeef],
+      ctx,
+      startDate: '2026-12-07',
+      days: 7,
+      planId: 'plan-expiry-check',
+    });
+
+    const mealsAfterExpiry = plan.meals.filter((m) => m.plannedDate > '2026-12-09');
+    expect(mealsAfterExpiry.length).toBeGreaterThan(0);
+    for (const meal of mealsAfterExpiry) {
+      expect(meal.items.some((i) => i.refId === soonExpiringBeef.id)).toBe(false);
+    }
+  });
+
+  it('excludes expired and reserved stock lots from shopping list inStockGrams (CQ-3)', () => {
+    const expiredBeef: StockLot = {
+      id: 'lot-expired-beef',
+      householdId: sampleDog.householdId,
+      storageLocationId: 'loc-f',
+      locationType: 'FRIDGE',
+      refKind: 'INGREDIENT',
+      refId: 'ing-beef-chuck',
+      label: 'Expired Beef',
+      batchCode: 'OLD-1',
+      initialGrams: 2000,
+      remainingGrams: 2000,
+      initialPortions: 4,
+      remainingPortions: 4,
+      preparedAt: '2026-11-01T00:00:00Z',
+      expiresAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-11-01T00:00:00Z',
+      version: 1,
+      syncStatus: 'SYNCED',
+    };
+    const freshBeef: StockLot = {
+      ...expiredBeef,
+      id: 'lot-fresh-beef',
+      label: 'Fresh Beef',
+      remainingGrams: 500,
+      expiresAt: '2027-01-15T00:00:00Z',
+    };
+    const ctx = makeContext([expiredBeef, freshBeef]);
+    const meals = [
+      {
+        id: 'm-shop-1',
+        mealPlanId: 'p-shop',
+        dogId: sampleDog.id,
+        plannedDate: '2026-12-10',
+        mealSlot: 1,
+        items: [
+          {
+            id: 'i-1',
+            refKind: 'INGREDIENT' as const,
+            refId: 'ing-beef-chuck',
+            label: 'Hovězí',
+            grams: 600,
+            eligibilityAtPlanTime: 'SUITABLE' as const,
+          },
+        ],
+        needsReview: false,
+        reviewReason: null,
+      },
+    ];
+    const reservations = [
+      {
+        id: 'res-1',
+        householdId: sampleDog.householdId,
+        stockLotId: freshBeef.id,
+        mealPlanId: 'other-plan',
+        plannedMealId: null,
+        dogId: sampleDog.id,
+        reservedGrams: 300,
+        status: 'ACTIVE' as const,
+        lockToken: 'lock-other',
+        createdAt: '2026-12-07T00:00:00Z',
+        expiresAt: '2026-12-15T00:00:00Z',
+        syncStatus: 'SYNCED' as const,
+      },
+    ];
+
+    const list = generateShoppingListFromPlan(
+      meals,
+      [expiredBeef, freshBeef],
+      [],
+      ctx,
+      'shop-1',
+      sampleDog.householdId,
+      reservations,
+      '2026-12-07T00:00:00Z',
+    );
+    const beefRow = list.find((item) => item.refId === 'ing-beef-chuck');
+    expect(beefRow).toBeDefined();
+    expect(beefRow?.inStockGrams).toBe(200); // 500g fresh - 300g reserved; 2000g expired ignored!
+    expect(beefRow?.toBuyGrams).toBe(400);
+    expect(beefRow?.isPurchased).toBe(false);
+  });
 });

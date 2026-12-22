@@ -289,6 +289,7 @@ export function generateCorrectiveShoppingList(params: {
   ctx: EligibilityCatalogContext;
   shoppingListId: string;
   householdId: string;
+  referenceDateIso?: string;
 }): ShoppingItem[] {
   const {
     audit,
@@ -299,14 +300,19 @@ export function generateCorrectiveShoppingList(params: {
     ctx,
     shoppingListId,
     householdId,
+    referenceDateIso,
   } = params;
 
   const overexposedSet = new Set<AllergenGroupKey>(audit.overexposedProteins.map((p) => p.group));
 
-  // Measure unreserved suitable stock per ingredient so corrective purchases never over-order what is already free in the freezer.
+  // Measure unexpired, unreserved suitable stock per ingredient so corrective purchases never count spoiled packs.
+  const refDay = referenceDateIso ? referenceDateIso.slice(0, 10) : '';
   const freeStockByIngId = new Map<string, number>();
   for (const lot of stockLots) {
     if (lot.refKind !== 'INGREDIENT' || lot.remainingGrams <= 0) {
+      continue;
+    }
+    if (refDay && lot.expiresAt.slice(0, 10) < refDay) {
       continue;
     }
     const verdict = checkEligibility('STOCK_LOT', lot.id, restrictions, ctx);

@@ -7,8 +7,8 @@ android {
         applicationId "app.barfiq.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 211
-        versionName "2.1.1"
+        versionCode 220
+        versionName "2.2.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -18,8 +18,9 @@ android {
     }
     buildTypes {
         release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 }
@@ -50,7 +51,7 @@ tasks.register('copyDebugApkToRoot') {
         def apkFile = layout.buildDirectory.file('outputs/apk/debug/app-debug.apk').get().asFile
         if (apkFile.exists()) {
             apkFile.withInputStream { input ->
-                new File(rootProject.file('..'), "BARFiq-v${android.defaultConfig.versionName}.apk").withOutputStream { output ->
+                new File(rootProject.file('..'), "BARFiq-v${android.defaultConfig.versionName}-debug.apk").withOutputStream { output ->
                     output << input
                 }
             }

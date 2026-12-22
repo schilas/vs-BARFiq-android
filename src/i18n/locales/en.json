@@ -23,14 +23,25 @@
     "optional": "optional",
     "grams": "g",
     "kcal": "kcal",
-    "days": "days"
+    "days": "days",
+    "noMatchingItems": "No matching items",
+    "startupError": "Failed to initialize local BARFiq database. Please reload the page.",
+    "skipToMain": "Skip to main content",
+    "confirmAction": "Confirm",
+    "syncSuccess": "Sync complete ({{synced}} items).",
+    "syncPartial": "Synced {{synced}} items, {{failed}} failed.",
+    "syncUnavailable": "Offline or cloud not configured ({{count}} pending in queue).",
+    "syncAria": "Connection status: {{status}}. {{syncState}}. Activate to sync now.",
+    "signOutPendingWarning": "You have {{count}} unsynced local changes. Are you sure you want to sign out?"
   },
   "nav": {
     "diary": "Diary",
     "planner": "Planner",
     "stock": "Stock",
     "dogs": "Dogs & Health",
-    "catalog": "Catalog & Account"
+    "catalog": "Catalog & Account",
+    "mainNavAria": "Main navigation",
+    "mobileNavAria": "Mobile navigation"
   },
   "auth": {
     "title": "Welcome to BARFiq",
@@ -43,6 +54,12 @@
     "googleCta": "Continue with Google",
     "resetPassword": "Reset password",
     "resetSent": "Password reset link has been sent to your email.",
+    "resetEmailRequired": "Please enter your email address first.",
+    "resetRequiresCloud": "Password reset requires a connected Supabase cloud account.",
+    "showPassword": "Show password",
+    "hidePassword": "Hide password",
+    "googleRequiresCloud": "Google sign-in requires a connected Supabase project (configure in Catalog & Account).",
+    "signInFailed": "Sign-in failed.",
     "localModeNote": "Supabase cloud is not configured yet. Your account stays safely stored offline on this device and can be linked anytime in Catalog & Account.",
     "switchToSignUp": "New here? Create an account",
     "switchToSignIn": "Already have an account? Sign in",

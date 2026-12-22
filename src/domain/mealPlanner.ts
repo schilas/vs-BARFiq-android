@@ -126,10 +126,15 @@ function pickStockItemsForCategory(
   const safeGrams = Math.max(1, Math.round(neededGrams));
   const stepGrams = safeGrams < 5 ? 1 : 5;
 
-  // Pick only unreserved matching packs from the household pantry or freezer.
+  // Pick only unreserved, unexpired matching packs from the household pantry or freezer.
+  const refDay = referenceDateIso ? referenceDateIso.slice(0, 10) : null;
   const matchingLots = safeLotsFefo.filter((lot) => {
     const available = virtualStockGrams.get(lot.id) ?? 0;
     if (available < stepGrams || lot.refKind !== 'INGREDIENT') {
+      return false;
+    }
+    // Never schedule a pack for a meal date that falls after its expiration date.
+    if (refDay && lot.expiresAt.slice(0, 10) < refDay) {
       return false;
     }
     if (requiredIngredientId && lot.refId !== requiredIngredientId) {
@@ -189,13 +194,10 @@ function pickStockItemsForCategory(
   return picked;
 }
 
-// We build default daily feeding slots when the owner has not defined custom meal-slot routines.
-function resolveMealSlotRoutines(dog: Dog, mealsPerDay: number): MealSlotRoutine[] | null {
+// We return custom meal-slot routines sorted by slot number when the owner defined them, or null for default splitting.
+function resolveMealSlotRoutines(dog: Dog): MealSlotRoutine[] | null {
   if (dog.mealSlotRoutines && dog.mealSlotRoutines.length > 0) {
     return [...dog.mealSlotRoutines].sort((a, b) => a.slotNumber - b.slotNumber);
-  }
-  if (mealsPerDay <= 0) {
-    return null;
   }
   return null;
 }
@@ -215,7 +217,7 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
     planId,
   } = params;
   const safeDays = Math.max(1, Math.min(30, days));
-  const customRoutines = resolveMealSlotRoutines(dog, dog.mealsPerDay || 2);
+  const customRoutines = resolveMealSlotRoutines(dog);
   const mealsPerDay = customRoutines
     ? customRoutines.length
     : Math.max(1, Math.min(4, dog.mealsPerDay || 2));
@@ -477,14 +479,6 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
       targets.barfBreakdownGrams.rawMeatyBone > 0
         ? Math.max(5, Math.round(targets.barfBreakdownGrams.rawMeatyBone / mealsPerDay))
         : 0;
-    const slotLiver =
-      targets.barfBreakdownGrams.liver > 0
-        ? Math.max(2, Math.round(targets.barfBreakdownGrams.liver / mealsPerDay))
-        : 0;
-    const slotOrgan =
-      targets.barfBreakdownGrams.secretingOrgan > 0
-        ? Math.max(2, Math.round(targets.barfBreakdownGrams.secretingOrgan / mealsPerDay))
-        : 0;
     const slotPlant =
       !isPreyMode && targets.barfBreakdownGrams.plantAndFunctional > 0
         ? Math.max(5, Math.round(targets.barfBreakdownGrams.plantAndFunctional / mealsPerDay))
@@ -603,8 +597,9 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
       }
 
       // Morning slot carries liver; second slot (or single meal) carries secreting organ.
-      if (slot === 1 && slotLiver > 0) {
-        const liverTarget = slotLiver * mealsPerDay;
+      // We use the exact daily organ target directly so small-dog rations are never multiplied up by mealsPerDay (CQ-8).
+      if (slot === 1 && targets.barfBreakdownGrams.liver > 0) {
+        const liverTarget = Math.max(2, Math.round(targets.barfBreakdownGrams.liver));
         totalTargetGrams += liverTarget;
         pushSafeAll(
           pickStockItemsForCategory(
@@ -619,8 +614,8 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
           ),
         );
       }
-      if (slot === mealsPerDay && slotOrgan > 0) {
-        const organTarget = slotOrgan * mealsPerDay;
+      if (slot === mealsPerDay && targets.barfBreakdownGrams.secretingOrgan > 0) {
+        const organTarget = Math.max(2, Math.round(targets.barfBreakdownGrams.secretingOrgan));
         totalTargetGrams += organTarget;
         pushSafeAll(
           pickStockItemsForCategory(
@@ -871,6 +866,8 @@ export function generateShoppingListFromPlan(
   ctx: EligibilityCatalogContext,
   shoppingListId: string,
   householdId: string,
+  activeReservations: StockReservation[] = [],
+  referenceDateIso?: string,
 ): ShoppingItem[] {
   const requiredByKey = new Map<
     string,
@@ -919,18 +916,26 @@ export function generateShoppingListFromPlan(
     }
   }
 
-  // Sum suitable household stock per underlying reference so we only buy the actual shortfall.
+  // Sum unexpired, unreserved, suitable household stock per underlying reference so we only buy the actual shortfall.
+  const refDay = (referenceDateIso ?? meals[0]?.plannedDate ?? '').slice(0, 10);
   const inStockByKey = new Map<string, number>();
   for (const lot of stockLots) {
     if (lot.remainingGrams <= 0) {
+      continue;
+    }
+    if (refDay && lot.expiresAt.slice(0, 10) < refDay) {
       continue;
     }
     const verdict = checkEligibility('STOCK_LOT', lot.id, restrictions, ctx);
     if (!verdict.canAutoPlan) {
       continue;
     }
+    const available = computeAvailableStockGrams(lot, activeReservations);
+    if (available <= 0) {
+      continue;
+    }
     const key = `${lot.refKind}:${lot.refId}`;
-    inStockByKey.set(key, (inStockByKey.get(key) ?? 0) + lot.remainingGrams);
+    inStockByKey.set(key, (inStockByKey.get(key) ?? 0) + available);
   }
 
   const items: ShoppingItem[] = [];

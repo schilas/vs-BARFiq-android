@@ -1,6 +1,8 @@
 // We verify mandatory <=1200px client-side image compression (DoD #7) and veterinary PDF export generation.
 import { describe, expect, it } from 'vitest';
 import { calculateDogNutritionalNeeds } from '../../src/domain/dogNeeds';
+import { evaluateFunctionalCoverage } from '../../src/domain/functionalTracker';
+import { evaluateRollingWindowNutrition } from '../../src/domain/nutritionEngine';
 import { generateVetReportPdf } from '../../src/domain/vetReportPdf';
 import {
   calculateTargetDimensions,
@@ -187,5 +189,22 @@ describe('vetReportPdf generator', () => {
     expect(rawPdfText).toContain('2027-11-15');
     expect(rawPdfText).toContain('Svedeni usniho boltce');
     expect(rawPdfText).toContain('4/5');
+
+    // Also verify English locale with populated periodBalance & functionalReport payloads (TEST-7).
+    const populatedBalance = evaluateRollingWindowNutrition([], targets, 14).balance;
+    const populatedFunctional = evaluateFunctionalCoverage([], 14);
+    const enPdf = generateVetReportPdf({
+      dog,
+      targets,
+      restrictions,
+      weights,
+      healthEvents: events,
+      periodBalance: populatedBalance,
+      functionalReport: populatedFunctional,
+      locale: 'en',
+      generatedAtIso: '2026-12-02T12:00:00Z',
+    });
+    expect(new TextDecoder().decode(enPdf.bytes.slice(0, 5))).toBe('%PDF-');
+    expect(enPdf.bytes.byteLength).toBeGreaterThan(800);
   });
 });

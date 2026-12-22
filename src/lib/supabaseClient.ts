@@ -12,6 +12,16 @@ export interface SupabaseRuntimeConfig {
 let cachedClient: SupabaseClient | null = null;
 let cachedConfigKey = '';
 
+// We only permit real HTTPS Supabase project hostnames so tampered local storage can never redirect sign-ins or health data elsewhere.
+export function isAllowedSupabaseUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === 'https:' && /^[a-z0-9]{20}\.supabase\.co$/i.test(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 // We read credentials from Vite environment settings first, or from optional runtime settings saved in the app.
 export function getSupabaseConfig(): SupabaseRuntimeConfig | null {
   const envUrl = (import.meta.env?.VITE_SUPABASE_URL as string | undefined)?.trim() ?? '';
@@ -20,7 +30,7 @@ export function getSupabaseConfig(): SupabaseRuntimeConfig | null {
     (import.meta.env?.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() ||
     '';
 
-  if (envUrl && envKey && !envUrl.includes('your-project-ref')) {
+  if (envUrl && envKey && !envUrl.includes('your-project-ref') && isAllowedSupabaseUrl(envUrl)) {
     return { url: envUrl, publishableKey: envKey };
   }
 
@@ -32,9 +42,9 @@ export function getSupabaseConfig(): SupabaseRuntimeConfig | null {
     const parsed = JSON.parse(raw) as Partial<SupabaseRuntimeConfig>;
     if (
       typeof parsed.url === 'string' &&
-      parsed.url.startsWith('https://') &&
+      isAllowedSupabaseUrl(parsed.url) &&
       typeof parsed.publishableKey === 'string' &&
-      parsed.publishableKey.length >= 16
+      parsed.publishableKey.trim().length >= 16
     ) {
       return { url: parsed.url.trim(), publishableKey: parsed.publishableKey.trim() };
     }
@@ -48,11 +58,17 @@ export function getSupabaseConfig(): SupabaseRuntimeConfig | null {
 export function saveSupabaseRuntimeConfig(config: SupabaseRuntimeConfig | null): void {
   cachedClient = null;
   cachedConfigKey = '';
+  if (config && !isAllowedSupabaseUrl(config.url)) {
+    throw new Error('INVALID_SUPABASE_URL: Only https://<project-ref>.supabase.co URLs are permitted.');
+  }
   try {
     if (!config) {
       globalThis.localStorage?.removeItem(RUNTIME_CONFIG_STORAGE_KEY);
     } else {
-      globalThis.localStorage?.setItem(RUNTIME_CONFIG_STORAGE_KEY, JSON.stringify(config));
+      globalThis.localStorage?.setItem(
+        RUNTIME_CONFIG_STORAGE_KEY,
+        JSON.stringify({ url: config.url.trim(), publishableKey: config.publishableKey.trim() }),
+      );
     }
   } catch {
     // Storage may be unavailable in restricted contexts.

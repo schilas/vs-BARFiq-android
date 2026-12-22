@@ -2,7 +2,7 @@
 // instead of generating local usr-* identifiers, while preserving offline local fallback when Supabase is unconfigured.
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/App';
 import { createBarfiqDatabase } from '../../src/db/barfiqDb';
 import i18n from '../../src/i18n';
@@ -20,6 +20,10 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+});
+
+afterAll(() => {
+  vi.restoreAllMocks();
 });
 
 describe('P0.2 Cloud Auth UUID Mapping', () => {

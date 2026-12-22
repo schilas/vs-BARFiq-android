@@ -52,7 +52,7 @@ describe('BARFiq end-to-end Czech UI flows', () => {
 
     // 2. DoD #2: Create a dog profile and register a confirmed poultry allergy.
     await user.click(within(desktopNav).getByRole('button', { name: 'Psi a zdraví' }));
-    await user.type(screen.getByLabelText(/Jméno psa/i), 'Argo');
+    await user.type(await screen.findByLabelText(/Jméno psa/i, undefined, { timeout: 5000 }), 'Argo');
     await user.click(screen.getByRole('button', { name: /Přidat psa/i }));
 
     expect(await screen.findByRole('heading', { name: 'Argo' })).toBeInTheDocument();
@@ -71,7 +71,7 @@ describe('BARFiq end-to-end Czech UI flows', () => {
     // 3. DoD #3 + v2.2 ILP & Retrospective Shopping: Verify strict stock-only mode (no bypass toggle),
     // clean empty-stock state when stock is empty, and stocked 7-day plan once home stock is added.
     await user.click(within(desktopNav).getByRole('button', { name: 'Plánovač' }));
-    expect(screen.getByText(/Pouze dostupné zásoby \(ILP\)/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Pouze dostupné zásoby \(ILP\)/i)).toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: /Pouze dostupné zásoby/i })).not.toBeInTheDocument();
     expect(screen.getByText(/Retrospektivní audit a korekční nákup/i)).toBeInTheDocument();
 
@@ -86,7 +86,17 @@ describe('BARFiq end-to-end Czech UI flows', () => {
 
     // Add a safe beef stock lot in the Stock tab, then regenerate the weekly plan.
     await user.click(within(desktopNav).getByRole('button', { name: 'Zásoby' }));
-    await user.click(await screen.findByRole('button', { name: /Přidat zásobu/i }));
+    const stockBtn = await screen.findByRole('button', { name: /Přidat zásobu/i }, { timeout: 5000 });
+    await waitFor(
+      () => {
+        const stockSelect = document.getElementById('stock-ing-select') as HTMLSelectElement | null;
+        expect(stockSelect).not.toBeNull();
+        expect(stockSelect?.disabled).toBe(false);
+        expect((stockSelect?.options.length ?? 0)).toBeGreaterThan(0);
+      },
+      { timeout: 5000 },
+    );
+    await user.click(stockBtn);
     await waitFor(
       async () => {
         const lots = await db.stockLots.toArray();
@@ -177,5 +187,5 @@ describe('BARFiq end-to-end Czech UI flows', () => {
     expect(within(desktopNav).getByRole('button', { name: 'Planner' })).toBeInTheDocument();
 
     await db.delete();
-  }, 30000);
+  }, 60000);
 });

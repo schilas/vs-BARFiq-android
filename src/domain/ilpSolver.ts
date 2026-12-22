@@ -50,14 +50,28 @@ export interface InventoryAllocationResult {
 const EPS = 1e-8;
 const MAX_SIMPLEX_ITERS = 2500;
 
+// We pre-aggregate active reservation locks by stock pack ID once so repeated checks run in constant time (PERF-9).
+export function buildReservedGramsByLotMap(activeReservations: StockReservation[]): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const r of activeReservations) {
+    if (r.status === 'ACTIVE') {
+      map.set(r.stockLotId, (map.get(r.stockLotId) ?? 0) + Math.max(0, r.reservedGrams));
+    }
+  }
+  return map;
+}
+
 // We compute how many unreserved grams remain on a shelf after subtracting every active lock held by meal plans.
 export function computeAvailableStockGrams(
   lot: Pick<StockLot, 'id' | 'remainingGrams'>,
-  activeReservations: StockReservation[],
+  activeReservations: StockReservation[] | Map<string, number>,
 ): number {
-  const lockedGrams = activeReservations
-    .filter((r) => r.stockLotId === lot.id && r.status === 'ACTIVE')
-    .reduce((sum, r) => sum + Math.max(0, r.reservedGrams), 0);
+  const lockedGrams =
+    activeReservations instanceof Map
+      ? (activeReservations.get(lot.id) ?? 0)
+      : activeReservations
+          .filter((r) => r.stockLotId === lot.id && r.status === 'ACTIVE')
+          .reduce((sum, r) => sum + Math.max(0, r.reservedGrams), 0);
   return Math.max(0, Math.round((lot.remainingGrams - lockedGrams) * 10) / 10);
 }
 
@@ -67,7 +81,7 @@ function runSimplexPhase(
   basis: number[],
   numCols: number,
   maxIterations: number,
-): { status: 'OPTIMAL' | 'UNBOUNDED'; iterations: number } {
+): { status: 'OPTIMAL' | 'UNBOUNDED' | 'ITERATION_LIMIT'; iterations: number } {
   const numRows = basis.length;
   let iterations = 0;
 
@@ -127,7 +141,7 @@ function runSimplexPhase(
     iterations += 1;
   }
 
-  return { status: 'OPTIMAL', iterations };
+  return { status: 'ITERATION_LIMIT', iterations };
 }
 
 // We solve any linear program (maximize c^T x with <=, >=, or = constraints and x >= 0) using Two-Phase Simplex.
@@ -235,9 +249,9 @@ export function solveLinearProgram(input: LinearProgramInput): LinearProgramSolu
     const phase1 = runSimplexPhase(tableau, basis, totalCols, MAX_SIMPLEX_ITERS);
     totalIterations += phase1.iterations;
 
-    // Phase 1 objective value is -tableau[m][totalCols]; anything below -EPS means no valid solution exists.
+    // Phase 1 objective value is -tableau[m][totalCols]; anything below -EPS or non-optimal means no valid solution exists.
     const phase1Obj = -tableau[m][totalCols];
-    if (phase1Obj < -1e-5) {
+    if (phase1.status !== 'OPTIMAL' || phase1Obj < -1e-5) {
       return {
         status: 'INFEASIBLE',
         objectiveValue: 0,
@@ -309,6 +323,14 @@ export function solveLinearProgram(input: LinearProgramInput): LinearProgramSolu
   if (phase2.status === 'UNBOUNDED') {
     return {
       status: 'UNBOUNDED',
+      objectiveValue: 0,
+      values: new Array<number>(n).fill(0),
+      iterations: totalIterations,
+    };
+  }
+  if (phase2.status === 'ITERATION_LIMIT') {
+    return {
+      status: 'INFEASIBLE',
       objectiveValue: 0,
       values: new Array<number>(n).fill(0),
       iterations: totalIterations,

@@ -14,6 +14,11 @@ const savedLang = (() => {
   }
 })();
 
+// We immediately align the document language attribute with the saved locale so screen readers use the right voice from first load.
+if (typeof document !== 'undefined') {
+  document.documentElement.lang = savedLang;
+}
+
 void i18n.use(initReactI18next).init({
   resources: {
     cs: { translation: cs },

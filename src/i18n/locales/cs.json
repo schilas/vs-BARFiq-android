@@ -23,14 +23,25 @@
     "optional": "volitelné",
     "grams": "g",
     "kcal": "kcal",
-    "days": "dní"
+    "days": "dní",
+    "noMatchingItems": "Žádné odpovídající položky",
+    "startupError": "Nepodařilo se spustit lokální databázi BARFiq. Zkuste stránku obnovit.",
+    "skipToMain": "Přeskočit na hlavní obsah",
+    "confirmAction": "Potvrdit",
+    "syncSuccess": "Synchronizace dokončena ({{synced}} položek).",
+    "syncPartial": "Synchronizováno {{synced}}, nepodařilo se {{failed}} položek.",
+    "syncUnavailable": "Offline nebo cloud není připojen ({{count}} čeká ve frontě).",
+    "syncAria": "Stav připojení: {{status}}. {{syncState}}. Kliknutím spustíte synchronizaci.",
+    "signOutPendingWarning": "Máte {{count}} neodeslaných lokálních změn. Opravdu se chcete odhlásit?"
   },
   "nav": {
     "diary": "Deník",
     "planner": "Plánovač",
     "stock": "Zásoby",
     "dogs": "Psi a zdraví",
-    "catalog": "Katalog a účet"
+    "catalog": "Katalog a účet",
+    "mainNavAria": "Hlavní navigace",
+    "mobileNavAria": "Mobilní navigace"
   },
   "auth": {
     "title": "Vítejte v BARFiq",
@@ -43,6 +54,12 @@
     "googleCta": "Pokračovat přes Google",
     "resetPassword": "Obnovit heslo",
     "resetSent": "Odkaz pro obnovení hesla byl odeslán na zadaný e-mail.",
+    "resetEmailRequired": "Zadejte prosím nejprve svou e-mailovou adresu.",
+    "resetRequiresCloud": "Obnovení hesla vyžaduje připojený cloudový účet Supabase.",
+    "showPassword": "Zobrazit heslo",
+    "hidePassword": "Skrýt heslo",
+    "googleRequiresCloud": "Google přihlášení vyžaduje připojený projekt Supabase (nastavíte v sekci Katalog a účet).",
+    "signInFailed": "Přihlášení se nezdařilo.",
     "localModeNote": "Cloud Supabase zatím není připojen. Účet se uloží bezpečně offline v tomto zařízení a lze jej kdykoli propojit v sekci Katalog a účet.",
     "switchToSignUp": "Nemáte účet? Zaregistrujte se",
     "switchToSignIn": "Máte již účet? Přihlaste se",

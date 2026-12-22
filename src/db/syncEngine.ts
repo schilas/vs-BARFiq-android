@@ -25,18 +25,27 @@ export interface PruneCacheResult {
   prunedWeightRecords: number;
 }
 
-// Local-only device cache fields stay on the phone and are never sent as cloud table columns.
+// Local-only device cache and pointer fields stay on the phone and are never sent as cloud table columns.
 const LOCAL_ONLY_FIELDS = new Set([
   'syncStatus',
   'photoDataUrl',
   'attachmentDataUrl',
   'labelPhotoDataUrl',
+  'activeCompositionVersionId',
+  'activeVersionId',
+  'authMode',
 ]);
+
+// Some local tables hold extra display fields that cloud tables look up via joins instead.
+const TABLE_LOCAL_ONLY_FIELDS: Record<string, Set<string>> = {
+  household_members: new Set(['userEmail', 'displayName']),
+};
 
 // Cloud tables store certain nested snapshots under explicit `_json` column names.
 const JSON_COLUMN_OVERRIDES: Record<string, string> = {
   mealSlotRoutines: 'meal_slot_routines_json',
   nutrientsKnownTotal: 'nutrients_known_total_json',
+  nutrientsPer100g: 'nutrients_per_100g_json',
   frozenItems: 'frozen_items_json',
   proteinGramsByGroup: 'protein_grams_by_group_json',
   entityVersionRefs: 'entity_version_refs_json',
@@ -62,10 +71,11 @@ export function serializePayloadForPostgres(
   entityTable?: string,
 ): Record<string, unknown> {
   const tableOverrides = entityTable ? TABLE_SPECIFIC_COLUMN_OVERRIDES[entityTable] : undefined;
+  const tableIgnored = entityTable ? TABLE_LOCAL_ONLY_FIELDS[entityTable] : undefined;
   const serialized: Record<string, unknown> = {};
 
   for (const [key, value] of Object.entries(payload)) {
-    if (LOCAL_ONLY_FIELDS.has(key) || value === undefined) {
+    if (LOCAL_ONLY_FIELDS.has(key) || tableIgnored?.has(key) || value === undefined) {
       continue;
     }
     const mappedKey = tableOverrides?.[key] ?? JSON_COLUMN_OVERRIDES[key] ?? toSnakeCaseKey(key);
@@ -170,14 +180,11 @@ async function markLocalEntitySynced(db: BarfiqDatabase, item: SyncQueueItem): P
   }
 
   if (item.operation === 'RELEASE_PLAN_RESERVATIONS') {
-    const released = await db.stockReservations
+    await db.stockReservations
       .where('mealPlanId')
       .equals(item.entityId)
       .filter((r) => r.status === 'RELEASED' && r.syncStatus !== 'SYNCED')
-      .toArray();
-    for (const row of released) {
-      await db.stockReservations.update(row.id, { syncStatus: 'SYNCED' });
-    }
+      .modify({ syncStatus: 'SYNCED' });
     return;
   }
 
@@ -222,43 +229,61 @@ async function markLocalEntitySynced(db: BarfiqDatabase, item: SyncQueueItem): P
   if (targetTable) {
     await targetTable.update(item.entityId, { syncStatus: 'SYNCED' });
   }
-
-  // Feeding snapshots travel with their parent feeding event, so we mark the paired snapshot SYNCED too.
-  if (item.entityTable === 'feeding_events') {
-    const snap = await db.feedingSnapshots.where('feedingEventId').equals(item.entityId).first();
-    if (snap && snap.syncStatus !== 'SYNCED') {
-      await db.feedingSnapshots.update(snap.id, { syncStatus: 'SYNCED' });
-    }
-  }
 }
 
-// We drain pending offline queue items one by one, leaving failed items safely queued for the next reconnect.
+// We keep one active sync courier per local database so rapid reconnects or double-clicks never send duplicate requests.
+const inFlightSyncByDb = new WeakMap<BarfiqDatabase, Promise<FlushSyncResult>>();
+
+// We drain pending offline queue items one by one, stopping immediately when offline or unconfigured to avoid wasted disk writes.
 export async function flushSyncQueue(
   db: BarfiqDatabase,
   transport: SyncTransportFn = defaultSupabaseTransport,
 ): Promise<FlushSyncResult> {
-  const queued = await db.syncQueue.orderBy('createdAt').toArray();
-  let syncedCount = 0;
-  let failedCount = 0;
-
-  for (const item of queued) {
-    try {
-      await transport(item);
-      await markLocalEntitySynced(db, item);
-      await db.syncQueue.delete(item.id);
-      syncedCount += 1;
-    } catch (err) {
-      failedCount += 1;
-      const message = err instanceof Error ? err.message : 'Sync failed';
-      await db.syncQueue.update(item.id, {
-        attempts: item.attempts + 1,
-        lastError: message,
-      });
-    }
+  const existing = inFlightSyncByDb.get(db);
+  if (existing) {
+    return existing;
   }
 
-  const remainingQueueCount = await db.syncQueue.count();
-  return { syncedCount, failedCount, remainingQueueCount };
+  const runPromise = (async (): Promise<FlushSyncResult> => {
+    const queued = await db.syncQueue.orderBy('createdAt').toArray();
+    let syncedCount = 0;
+    let failedCount = 0;
+
+    for (let idx = 0; idx < queued.length; idx += 1) {
+      const item = queued[idx];
+      try {
+        await transport(item);
+        await markLocalEntitySynced(db, item);
+        await db.syncQueue.delete(item.id);
+        syncedCount += 1;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Sync failed';
+        // When cloud credentials are missing or the device is offline, exit early without rewriting every queued item.
+        if (
+          message === 'SUPABASE_NOT_CONFIGURED' ||
+          /failed to fetch|networkerror|load failed/i.test(message)
+        ) {
+          failedCount += queued.length - idx;
+          break;
+        }
+        failedCount += 1;
+        await db.syncQueue.update(item.id, {
+          attempts: item.attempts + 1,
+          lastError: message,
+        });
+      }
+    }
+
+    const remainingQueueCount = await db.syncQueue.count();
+    return { syncedCount, failedCount, remainingQueueCount };
+  })();
+
+  inFlightSyncByDb.set(db, runPromise);
+  try {
+    return await runPromise;
+  } finally {
+    inFlightSyncByDb.delete(db);
+  }
 }
 
 // We keep active dog profiles and current freezer stock permanently, while trimming SYNCED logs older than 3 months.
@@ -339,7 +364,12 @@ export async function pruneHistoricalLocalCache(
 export async function fetchOlderHistoryOnline(
   dogId: string,
   beforeIso: string,
-): Promise<{ feedingEvents: FeedingEvent[]; healthEvents: HealthEvent[]; fromCloud: boolean }> {
+): Promise<{
+  feedingEvents: FeedingEvent[];
+  healthEvents: HealthEvent[];
+  fromCloud: boolean;
+  error?: string;
+}> {
   const client = getSupabaseClient();
   if (!client) {
     return { feedingEvents: [], healthEvents: [], fromCloud: false };
@@ -361,6 +391,15 @@ export async function fetchOlderHistoryOnline(
       .order('occurred_at', { ascending: false })
       .limit(100),
   ]);
+
+  if (feedRes.error || healthRes.error) {
+    return {
+      feedingEvents: [],
+      healthEvents: [],
+      fromCloud: false,
+      error: feedRes.error?.message ?? healthRes.error?.message ?? 'Cloud history fetch failed',
+    };
+  }
 
   const feedingEvents: FeedingEvent[] = (feedRes.data ?? []).map((row) => ({
     id: row.id as string,

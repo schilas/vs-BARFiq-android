@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- We scope FileProvider sharing strictly to dedicated BARFiq app subdirectories instead of exposing external storage root (CYB-3). -->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <external-path name="my_images" path="." />
-    <cache-path name="my_cache_images" path="." />
+    <cache-path name="barfiq_cache" path="barfiq/" />
+    <files-path name="barfiq_files" path="barfiq/" />
 </paths>

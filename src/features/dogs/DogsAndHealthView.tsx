@@ -14,7 +14,6 @@ import {
   evaluateRollingWindowNutrition,
   snapshotToMealNutritionSummary,
 } from '../../domain/nutritionEngine';
-import { generateVetReportPdf } from '../../domain/vetReportPdf';
 import { uploadCompressedMediaToStorage } from '../../lib/supabaseClient';
 import type {
   ActivityLevel,
@@ -98,6 +97,7 @@ export function DogsAndHealthView() {
   const [monoproteinSource, setMonoproteinSource] = useState<AllergenGroupKey>('LAMB');
   const [customMusclePct, setCustomMusclePct] = useState('70');
   const [customBonePct, setCustomBonePct] = useState('12');
+  const [confirmDeleteRestId, setConfirmDeleteRestId] = useState<string | null>(null);
   const [customLiverPct, setCustomLiverPct] = useState('5');
   const [customSecretingOrganPct, setCustomSecretingOrganPct] = useState('5');
   const [customPlantPct, setCustomPlantPct] = useState('8');
@@ -138,10 +138,21 @@ export function DogsAndHealthView() {
   const [healthAttachmentDataUrl, setHealthAttachmentDataUrl] = useState<string | null>(null);
   const [pdfFeedback, setPdfFeedback] = useState<string | null>(null);
 
+  // We memoize breed dropdown options by locale so typing in other dog form fields never rebuilds the list (PERF-8).
+  const breedOptions = useMemo(
+    () =>
+      DOG_BREEDS.map((b) => ({
+        id: b.id,
+        label: locale === 'cs' ? b.nameCs : b.nameEn,
+        sublabel: `${b.typicalAdultWeightMinKg}-${b.typicalAdultWeightMaxKg} kg`,
+      })),
+    [locale],
+  );
+
   // We track only the active dog's text tag so health and weight lists stay steady during live updates.
   const activeDogId = activeDog?.id ?? null;
 
-  // We mirror the selected dog's saved diet style and custom slots into the editor whenever the user switches dogs.
+  // We mirror the selected dog's saved diet style and custom slots only when switching to a different dog ID so unsaved edits are never wiped (CQ-10).
   useEffect(() => {
     if (!activeDog) return;
     setEditDietStyle(activeDog.dietStyle ?? 'BARF_CLASSIC');
@@ -156,7 +167,7 @@ export function DogsAndHealthView() {
     );
     setEditSlots(activeDog.mealSlotRoutines ?? []);
     setDietSavedFeedback(null);
-  }, [activeDog]);
+  }, [activeDogId]);
 
   const restrictions =
     useLiveQuery(
@@ -356,8 +367,10 @@ export function DogsAndHealthView() {
     setHealthAttachmentDataUrl(null);
   };
 
-  const handleDownloadVetPdf = () => {
+  const handleDownloadVetPdf = async () => {
     if (!activeDog || !activeTargets) return;
+    // We load jsPDF only when the owner taps Export PDF so cold-start bundle size stays lean (PERF-1).
+    const { generateVetReportPdf } = await import('../../domain/vetReportPdf');
     // We build the veterinary balance strictly from frozen feeding snapshots so historical edits never distort reports.
     const datedMeals = snapshots.map((s) => ({
       capturedAt: s.capturedAt,
@@ -386,7 +399,8 @@ export function DogsAndHealthView() {
       document.body.appendChild(link);
       link.click();
       link.remove();
-      URL.revokeObjectURL(url);
+      // Defer revoking the blob link slightly so Android WebView download managers never abort mid-handoff (CQ-10).
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
     setPdfFeedback(t('dogs.pdfReadyFeedback', { fileName: pdf.fileName }));
   };
@@ -430,11 +444,7 @@ export function DogsAndHealthView() {
             <SearchableSelect
               id="dog-breed"
               label={t('dogs.breedLabel')}
-              options={DOG_BREEDS.map((b) => ({
-                id: b.id,
-                label: locale === 'cs' ? b.nameCs : b.nameEn,
-                sublabel: `${b.typicalAdultWeightMinKg}-${b.typicalAdultWeightMaxKg} kg`,
-              }))}
+              options={breedOptions}
               value={breedId}
               onChange={setBreedId}
               placeholder={t('dogs.breedPlaceholder')}
@@ -1094,7 +1104,7 @@ export function DogsAndHealthView() {
                   {t('dogs.saveCustomDietCta')}
                 </button>
                 {dietSavedFeedback && (
-                  <p className="m-0 text-xs font-medium" style={{ color: 'var(--aura-phthalo)' }}>
+                  <p className="m-0 text-xs font-medium" style={{ color: 'var(--text-accent)' }} role="status">
                     {dietSavedFeedback}
                   </p>
                 )}
@@ -1116,7 +1126,7 @@ export function DogsAndHealthView() {
           {activeDog && (
             <section className="aura-card p-5">
               <h2 className="m-0 mb-3 inline-flex items-center gap-2 text-lg font-bold">
-                <ShieldAlert size={18} style={{ color: 'var(--safety-forbidden-bg)' }} aria-hidden="true" />
+                <ShieldAlert size={18} style={{ color: 'var(--text-danger)' }} aria-hidden="true" />
                 <span>{t('dogs.restrictionsTitle')}</span>
               </h2>
 
@@ -1151,6 +1161,7 @@ export function DogsAndHealthView() {
 
                 <input
                   type="text"
+                  aria-label={t('dogs.restrictionNotesPlaceholder')}
                   value={restNotes}
                   onChange={(e) => setRestNotes(e.target.value)}
                   placeholder={t('dogs.restrictionNotesPlaceholder')}
@@ -1163,7 +1174,7 @@ export function DogsAndHealthView() {
               </form>
 
               {flaggedNotice && (
-                <p className="mb-3 text-xs font-semibold" style={{ color: 'var(--safety-verify-bg)' }}>
+                <p className="mb-3 text-xs font-semibold" style={{ color: 'var(--text-warning)' }} role="status">
                   {flaggedNotice}
                 </p>
               )}
@@ -1187,15 +1198,37 @@ export function DogsAndHealthView() {
                         ({t(`dogs.type${r.restrictionType}`)})
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      aria-label={t('app.delete')}
-                      onClick={() => void repo.deleteDogRestriction(currentUser.id, r.id)}
-                      className="inline-flex min-h-[36px] min-w-[36px] cursor-pointer items-center justify-center rounded border-0 bg-transparent"
-                      style={{ color: 'var(--safety-forbidden-bg)' }}
-                    >
-                      <Trash2 size={16} aria-hidden="true" />
-                    </button>
+                    {confirmDeleteRestId === r.id ? (
+                      <span className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteRestId(null);
+                            void repo.deleteDogRestriction(currentUser.id, r.id);
+                          }}
+                          className="aura-btn-primary text-xs"
+                        >
+                          {t('app.confirmAction')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteRestId(null)}
+                          className="aura-btn-secondary text-xs"
+                        >
+                          {t('app.cancel')}
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={t('app.delete')}
+                        onClick={() => setConfirmDeleteRestId(r.id)}
+                        className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded border-0 bg-transparent"
+                        style={{ color: 'var(--text-danger)' }}
+                      >
+                        <Trash2 size={16} aria-hidden="true" />
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -1219,7 +1252,7 @@ export function DogsAndHealthView() {
           </div>
 
           {pdfFeedback && (
-            <p className="mb-3 text-xs font-semibold" style={{ color: 'var(--aura-phthalo)' }}>
+            <p className="mb-3 text-xs font-semibold" style={{ color: 'var(--text-accent)' }} role="status">
               {pdfFeedback}
             </p>
           )}
@@ -1245,10 +1278,10 @@ export function DogsAndHealthView() {
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--border-strong)' }}>
-                    <th className="py-1.5">{t('dogs.colDate')}</th>
-                    <th className="py-1.5">{t('dogs.colWeight')}</th>
-                    <th className="py-1.5">BCS</th>
-                    <th className="py-1.5">{t('dogs.colNotes')}</th>
+                    <th scope="col" className="py-1.5">{t('dogs.colDate')}</th>
+                    <th scope="col" className="py-1.5">{t('dogs.colWeight')}</th>
+                    <th scope="col" className="py-1.5">BCS</th>
+                    <th scope="col" className="py-1.5">{t('dogs.colNotes')}</th>
                   </tr>
                 </thead>
                 <tbody>

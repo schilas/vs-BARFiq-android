@@ -61,9 +61,10 @@ export interface HouseholdInvitation {
   invitedEmail: string;
   role: Exclude<HouseholdRole, 'OWNER'>;
   inviteCode: string;
-  status: 'PENDING' | 'ACCEPTED' | 'REVOKED';
+  status: 'PENDING' | 'ACCEPTED' | 'REVOKED' | 'EXPIRED';
   createdByUserId: string;
   createdAt: string;
+  expiresAt?: string;
   syncStatus: SyncStatus;
 }
 

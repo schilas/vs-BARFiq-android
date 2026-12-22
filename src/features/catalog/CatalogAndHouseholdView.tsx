@@ -43,6 +43,7 @@ export function CatalogAndHouseholdView() {
     setActiveHouseholdId,
     activeDog,
     locale,
+    pendingSyncCount,
     signOut,
     refreshHouseholds,
   } = useAppContext();
@@ -57,7 +58,8 @@ export function CatalogAndHouseholdView() {
   const [rawLabelText, setRawLabelText] = useState('Hovězí svalovina 100 %');
   const [labelPhotoDataUrl, setLabelPhotoDataUrl] = useState<string | null>(null);
   const [labelPhotoStoragePath, setLabelPhotoStoragePath] = useState<string | null>(null);
-  // We hide unsafe community recipes by default so strict allergens and vet bans never slip into view unguarded.
+  const [pendingSyncConfirm, setPendingSyncConfirm] = useState(false);
+  const [confirmPruneCache, setConfirmPruneCache] = useState(false);
   const [onlySafeRecipes, setOnlySafeRecipes] = useState(true);
   const [unlockedRecipeIds, setUnlockedRecipeIds] = useState<Record<string, boolean>>({});
   const [editingCompItemId, setEditingCompItemId] = useState<string | null>(null);
@@ -825,7 +827,7 @@ export function CatalogAndHouseholdView() {
           )}
 
           {lastInviteCode && (
-            <p className="m-0 text-xs font-semibold" style={{ color: 'var(--aura-phthalo)' }}>
+            <p className="m-0 text-xs font-semibold" style={{ color: 'var(--text-accent)' }} role="status">
               {t('catalog.inviteCodeReceipt')}: <span className="font-display">{lastInviteCode}</span>
             </p>
           )}
@@ -834,6 +836,7 @@ export function CatalogAndHouseholdView() {
             <form onSubmit={handleCreateHousehold} className="flex gap-2">
               <input
                 type="text"
+                aria-label={t('catalog.newHouseholdPlaceholder')}
                 value={newHouseholdName}
                 onChange={(e) => setNewHouseholdName(e.target.value)}
                 placeholder={t('catalog.newHouseholdPlaceholder')}
@@ -847,6 +850,7 @@ export function CatalogAndHouseholdView() {
             <form onSubmit={handleJoinInvite} className="flex gap-2">
               <input
                 type="text"
+                aria-label={t('catalog.acceptInviteLabel')}
                 value={joinCode}
                 onChange={(e) => setJoinCode(e.target.value)}
                 placeholder={t('catalog.acceptInviteLabel')}
@@ -872,6 +876,7 @@ export function CatalogAndHouseholdView() {
           <form onSubmit={handleSaveCloud} className="space-y-2.5">
             <input
               type="url"
+              aria-label="Supabase URL"
               value={cloudUrl}
               onChange={(e) => setCloudUrl(e.target.value)}
               placeholder="https://<20-znaku-ref>.supabase.co"
@@ -879,6 +884,7 @@ export function CatalogAndHouseholdView() {
             />
             <input
               type="text"
+              aria-label="Supabase Publishable Key"
               value={cloudKey}
               onChange={(e) => setCloudKey(e.target.value)}
               placeholder="sb_publishable_..."
@@ -899,25 +905,80 @@ export function CatalogAndHouseholdView() {
             </div>
           )}
 
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={async () => {
-                const res = await pruneHistoricalLocalCache(db);
-                setFeedback(
-                  t('catalog.cachePrunedFeedback', { count: res.prunedFeedingEvents }),
-                );
-              }}
-              className="aura-btn-secondary text-xs"
-            >
-              <Trash2 size={14} aria-hidden="true" />
-              <span>{t('catalog.pruneCacheCta')}</span>
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {confirmPruneCache ? (
+              <span className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setConfirmPruneCache(false);
+                    const res = await pruneHistoricalLocalCache(db);
+                    setFeedback(
+                      t('catalog.cachePrunedFeedback', { count: res.prunedFeedingEvents }),
+                    );
+                  }}
+                  className="aura-btn-primary text-xs"
+                >
+                  {t('app.confirmAction')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmPruneCache(false)}
+                  className="aura-btn-secondary text-xs"
+                >
+                  {t('app.cancel')}
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmPruneCache(true)}
+                className="aura-btn-secondary text-xs"
+              >
+                <Trash2 size={14} aria-hidden="true" />
+                <span>{t('catalog.pruneCacheCta')}</span>
+              </button>
+            )}
 
-            <button type="button" onClick={() => void signOut()} className="aura-btn-secondary text-xs">
-              <LogOut size={14} aria-hidden="true" />
-              <span>{t('app.signOut')}</span>
-            </button>
+            {pendingSyncConfirm ? (
+              <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
+                <span style={{ color: 'var(--text-warning)' }}>
+                  {t('app.signOutPendingWarning', { count: pendingSyncCount })}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingSyncConfirm(false);
+                    void signOut();
+                  }}
+                  className="aura-btn-primary text-xs"
+                >
+                  {t('app.confirmAction')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingSyncConfirm(false)}
+                  className="aura-btn-secondary text-xs"
+                >
+                  {t('app.cancel')}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  if (pendingSyncCount > 0) {
+                    setPendingSyncConfirm(true);
+                  } else {
+                    void signOut();
+                  }
+                }}
+                className="aura-btn-secondary text-xs"
+              >
+                <LogOut size={14} aria-hidden="true" />
+                <span>{t('app.signOut')}</span>
+              </button>
+            )}
           </div>
         </section>
       </div>

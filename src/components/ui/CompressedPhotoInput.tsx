@@ -61,12 +61,12 @@ export function CompressedPhotoInput({ id, label, onCompressed }: CompressedPhot
         className="aura-input"
       />
       {receipt && (
-        <p className="m-0 text-xs" style={{ color: 'var(--aura-phthalo)' }}>
+        <p className="m-0 text-xs" style={{ color: 'var(--text-accent)' }} role="status">
           {receipt}
         </p>
       )}
       {error && (
-        <p className="m-0 text-xs" style={{ color: 'var(--safety-forbidden-bg)' }} role="alert">
+        <p className="m-0 text-xs" style={{ color: 'var(--text-danger)' }} role="alert">
           {error}
         </p>
       )}

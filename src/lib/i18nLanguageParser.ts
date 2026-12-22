@@ -36,16 +36,25 @@ export function assertLlmPurposeAllowed(purpose: string): asserts purpose is All
   }
 }
 
-// We strip dangerous script blocks and raw markup tags from untrusted text returned by any external translator.
+export const MAX_LANGUAGE_INPUT_CHARS = 1000;
+export const MAX_LANGUAGE_OUTPUT_CHARS = 2000;
+export const LANGUAGE_TASK_TIMEOUT_MS = 10_000;
+
+// We strip dangerous script blocks, nested markup tags, and javascript URIs repeatedly until clean text remains.
 function sanitizeUntrustedText(rawOutput: string): string {
-  return rawOutput
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<[^>]+>/g, '')
-    .replace(/[\u2014\u2013]/g, '-')
-    .trim();
+  let clean = rawOutput.slice(0, MAX_LANGUAGE_OUTPUT_CHARS);
+  let previous = '';
+  while (clean !== previous) {
+    previous = clean;
+    clean = clean
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/<[^>]*>/g, '')
+      .replace(/javascript\s*:/gi, '');
+  }
+  return clean.replace(/[\u2014\u2013]/g, '-').trim();
 }
 
-// We wrap any optional translation or phrasing adapter behind our strict purpose gate and output sanitizer.
+// We wrap any optional translation or phrasing adapter behind our strict purpose gate, size cap, timeout, and sanitizer.
 export async function runBoundedLanguageTask(
   request: BoundedLanguageTaskRequest,
   adapter: BoundedLanguageAdapter,
@@ -55,14 +64,33 @@ export async function runBoundedLanguageTask(
   if (!trimmed) {
     return '';
   }
+  if (trimmed.length > MAX_LANGUAGE_INPUT_CHARS) {
+    throw new Error(
+      `LANGUAGE_INPUT_TOO_LONG: Input exceeds ${MAX_LANGUAGE_INPUT_CHARS} character safety cap.`,
+    );
+  }
 
-  const rawResult = await adapter({
-    purpose: request.purpose,
-    inputText: trimmed,
-    targetLocale: request.targetLocale,
-  });
-
-  return sanitizeUntrustedText(rawResult);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const rawResult = await Promise.race([
+      adapter({
+        purpose: request.purpose,
+        inputText: trimmed,
+        targetLocale: request.targetLocale,
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('LANGUAGE_TASK_TIMEOUT: Language helper timed out.')),
+          LANGUAGE_TASK_TIMEOUT_MS,
+        );
+      }),
+    ]);
+    return sanitizeUntrustedText(rawResult);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
 }
 
 function normalizeForMatch(text: string): string {

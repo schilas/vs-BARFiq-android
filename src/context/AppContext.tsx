@@ -21,6 +21,7 @@ interface AppContextValue {
   db: BarfiqDatabase;
   repo: BarfiqRepository;
   isReady: boolean;
+  startupError: string | null;
   currentUser: AppUser | null;
   hasConsent: boolean;
   activeTab: AppTabId;
@@ -57,6 +58,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 const USER_STORAGE_KEY = 'barfiq_active_user_id_v1';
 const THEME_STORAGE_KEY = 'barfiq_theme_v1';
+const EMPTY_DOGS: Dog[] = [];
 
 export function AppProvider({
   children,
@@ -69,6 +71,7 @@ export function AppProvider({
   const repo = useMemo(() => new BarfiqRepository(database), [database]);
 
   const [isReady, setIsReady] = useState(false);
+  const [startupError, setStartupError] = useState<string | null>(null);
   const [activeUserId, setActiveUserId] = useState<string | null>(() => {
     try {
       return globalThis.localStorage?.getItem(USER_STORAGE_KEY) ?? null;
@@ -130,14 +133,21 @@ export function AppProvider({
     };
   }, [database]);
 
-  // Seed reference data and trim >90-day synced cache once on startup.
+  // Seed reference data and trim >90-day synced cache once on startup, surfacing any vault error instead of freezing.
   useEffect(() => {
     let mounted = true;
     void (async () => {
-      await repo.ensureReferenceDataSeeded();
-      await pruneHistoricalLocalCache(database);
-      if (mounted) {
-        setIsReady(true);
+      try {
+        await repo.ensureReferenceDataSeeded();
+        await pruneHistoricalLocalCache(database);
+      } catch (err) {
+        if (mounted) {
+          setStartupError(err instanceof Error ? err.message : 'Startup error');
+        }
+      } finally {
+        if (mounted) {
+          setIsReady(true);
+        }
       }
     })();
     return () => {
@@ -160,25 +170,34 @@ export function AppProvider({
   const pendingSyncCount =
     useLiveQuery(() => database.syncQueue.count(), [database]) ?? 0;
 
-  const refreshHouseholds = useCallback(async () => {
-    if (!activeUserId) {
-      setHouseholds([]);
-      setActiveHouseholdId(null);
-      return;
-    }
-    const list = await repo.getUserHouseholds(activeUserId);
-    setHouseholds(list);
-    setActiveHouseholdId((prev) => {
-      if (prev && list.some((h) => h.household.id === prev)) {
-        return prev;
+  // We accept an explicit user ID so sign-in helpers stay stable and the Supabase auth listener mounts only once (PERF-3).
+  const refreshHouseholdsForUser = useCallback(
+    async (userId: string | null) => {
+      if (!userId) {
+        setHouseholds([]);
+        setActiveHouseholdId(null);
+        return;
       }
-      return list[0]?.household.id ?? null;
-    });
-  }, [activeUserId, repo]);
+      const list = await repo.getUserHouseholds(userId);
+      setHouseholds(list);
+      setActiveHouseholdId((prev) => {
+        if (prev && list.some((h) => h.household.id === prev)) {
+          return prev;
+        }
+        return list[0]?.household.id ?? null;
+      });
+    },
+    [repo],
+  );
+
+  const refreshHouseholds = useCallback(
+    () => refreshHouseholdsForUser(activeUserId),
+    [refreshHouseholdsForUser, activeUserId],
+  );
 
   useEffect(() => {
-    void refreshHouseholds();
-  }, [refreshHouseholds, hasConsent]);
+    void refreshHouseholdsForUser(activeUserId);
+  }, [refreshHouseholdsForUser, activeUserId, hasConsent]);
 
   const dogs =
     useLiveQuery(
@@ -189,9 +208,9 @@ export function AppProvider({
               .equals(activeHouseholdId)
               .filter((d) => d.isActive)
               .toArray()
-          : Promise.resolve([] as Dog[]),
+          : Promise.resolve(EMPTY_DOGS),
       [database, activeHouseholdId],
-    ) ?? [];
+    ) ?? EMPTY_DOGS;
 
   useEffect(() => {
     if (dogs.length === 0) {
@@ -224,9 +243,9 @@ export function AppProvider({
       if (existing.length === 0) {
         await repo.createHousehold(user, `Domácnost (${user.displayName})`);
       }
-      await refreshHouseholds();
+      await refreshHouseholdsForUser(user.id);
     },
-    [repo, refreshHouseholds],
+    [repo, refreshHouseholdsForUser],
   );
 
   // We keep the real Supabase cloud user ID in our local vault so Row-Level Security and sync match the exact cloud account.
@@ -257,9 +276,9 @@ export function AppProvider({
       if (existing.length === 0) {
         await repo.createHousehold(user, `Domácnost (${user.displayName})`);
       }
-      await refreshHouseholds();
+      await refreshHouseholdsForUser(user.id);
     },
-    [repo, refreshHouseholds],
+    [repo, refreshHouseholdsForUser],
   );
 
   // We listen for active Supabase sessions (including OAuth returns) so cloud accounts hydrate directly under their real UUID.
@@ -363,35 +382,65 @@ export function AppProvider({
     return { syncedCount: res.syncedCount, failedCount: res.failedCount };
   }, [database]);
 
-  const value: AppContextValue = {
-    db: database,
-    repo,
-    isReady,
-    currentUser,
-    hasConsent,
-    activeTab,
-    setActiveTab,
-    households,
-    activeHouseholdId,
-    activeHouseholdRole,
-    setActiveHouseholdId,
-    dogs,
-    activeDog,
-    setActiveDogId,
-    theme,
-    effectiveTheme,
-    toggleTheme,
-    locale,
-    setLocale,
-    isOnline,
-    pendingSyncCount,
-    signInLocal,
-    signInExternal,
-    signOut,
-    acceptConsentNow,
-    triggerSyncNow,
-    refreshHouseholds,
-  };
+  const value: AppContextValue = useMemo(
+    () => ({
+      db: database,
+      repo,
+      isReady,
+      startupError,
+      currentUser,
+      hasConsent,
+      activeTab,
+      setActiveTab,
+      households,
+      activeHouseholdId,
+      activeHouseholdRole,
+      setActiveHouseholdId,
+      dogs,
+      activeDog,
+      setActiveDogId,
+      theme,
+      effectiveTheme,
+      toggleTheme,
+      locale,
+      setLocale,
+      isOnline,
+      pendingSyncCount,
+      signInLocal,
+      signInExternal,
+      signOut,
+      acceptConsentNow,
+      triggerSyncNow,
+      refreshHouseholds,
+    }),
+    [
+      database,
+      repo,
+      isReady,
+      startupError,
+      currentUser,
+      hasConsent,
+      activeTab,
+      households,
+      activeHouseholdId,
+      activeHouseholdRole,
+      dogs,
+      activeDog,
+      theme,
+      effectiveTheme,
+      toggleTheme,
+      locale,
+      setLocale,
+      isOnline,
+      pendingSyncCount,
+      signInLocal,
+      signInExternal,
+      signOut,
+      acceptConsentNow,
+      triggerSyncNow,
+      refreshHouseholds,
+    ],
+  );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }

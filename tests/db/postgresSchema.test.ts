@@ -22,6 +22,10 @@ const p1ConsentAndCustomDietMigrationSql = readFileSync(
   resolve(process.cwd(), 'supabase/migrations/20261222000001_rls_consent_and_custom_diet.sql'),
   'utf8',
 );
+const securityRlsGovernanceMigrationSql = readFileSync(
+  resolve(process.cwd(), 'supabase/migrations/20261222000002_security_rls_and_governance.sql'),
+  'utf8',
+);
 const seedSql = readFileSync(resolve(process.cwd(), 'supabase/seed.sql'), 'utf8');
 
 describe('Supabase PostgreSQL 17 schema, triggers, and RLS verification', () => {
@@ -48,6 +52,7 @@ describe('Supabase PostgreSQL 17 schema, triggers, and RLS verification', () => 
     await pg.exec(catalogExtMigrationSql);
     await pg.exec(v22DeltaMigrationSql);
     await pg.exec(p1ConsentAndCustomDietMigrationSql);
+    await pg.exec(securityRlsGovernanceMigrationSql);
     await pg.exec(seedSql);
 
     // Capture row counts after first seed, then re-run seedSql to prove 100% idempotency (zero duplicates).
@@ -265,6 +270,135 @@ describe('Supabase PostgreSQL 17 schema, triggers, and RLS verification', () => 
     await expect(
       pg.exec(`update public.dogs set diet_style = 'INVALID_STYLE' where id = '${customDogId}';`),
     ).rejects.toThrow();
+
+    // 8. Runtime authenticated RLS verification (TEST-1 + SEC-1, SEC-2, SEC-3, SEC-5, SEC-7, SEC-8)
+    // We execute real queries as PostgreSQL role "authenticated" with request.jwt.claim.sub set so RLS is enforced live.
+    const adminUser = '55555555-5555-4555-8555-555555555555';
+    const outsiderUser = '66666666-6666-4666-8666-666666666666';
+    const unconsentedUser = '88888888-8888-4888-8888-888888888888';
+
+    await pg.exec(`
+      insert into public.users (id, email, display_name) values
+        ('${adminUser}', 'admin@barfiq.cz', 'Household Admin'),
+        ('${outsiderUser}', 'outsider@barfiq.cz', 'Outsider'),
+        ('${unconsentedUser}', 'noconsent@barfiq.cz', 'NoConsent');
+      insert into public.user_legal_consents (user_id, consent_version, consent_text_hash, locale) values
+        ('${u1}', '2026-10-v2.0', 'hash-u1', 'cs'),
+        ('${adminUser}', '2026-10-v2.0', 'hash-admin', 'cs'),
+        ('${outsiderUser}', '2026-10-v2.0', 'hash-out', 'cs');
+      insert into public.household_members (household_id, user_id, role) values
+        ('${hhId}', '${adminUser}', 'ADMIN'),
+        ('${hhId}', '${unconsentedUser}', 'MEMBER');
+    `);
+
+    const runAsAuthenticated = async <T = Record<string, unknown>>(
+      uid: string,
+      sql: string,
+    ): Promise<{ rows: T[] }> => {
+      await pg.exec('begin;');
+      try {
+        await pg.exec(`set local role authenticated;`);
+        await pg.query(`select set_config('request.jwt.claim.sub', $1, true);`, [uid]);
+        const res = await pg.query<T>(sql);
+        await pg.exec('commit;');
+        return res;
+      } catch (err) {
+        await pg.exec('rollback;');
+        throw err;
+      }
+    };
+
+    // SEC-1: Product creator cannot self-verify catalog_items via UPDATE.
+    const selfVerifyItemId = '99999999-9999-4999-8999-999999999999';
+    await runAsAuthenticated(
+      u1,
+      `insert into public.catalog_items (id, brand, name_cs, name_en, item_type, created_by_user_id)
+       values ('${selfVerifyItemId}', 'EvilBrand', 'Fake', 'Fake', 'BARF_MIX', '${u1}');`,
+    );
+    await expect(
+      runAsAuthenticated(
+        u1,
+        `update public.catalog_items set verification_status = 'VERIFIED', confirmation_count = 3 where id = '${selfVerifyItemId}';`,
+      ),
+    ).rejects.toThrow(/verification state/i);
+
+    // SEC-2: Household ADMIN cannot promote self to OWNER, promote a MEMBER to OWNER, or delete OWNER.
+    const selfPromoteRes = await runAsAuthenticated(
+      adminUser,
+      `update public.household_members set role = 'OWNER' where household_id = '${hhId}' and user_id = '${adminUser}' returning id;`,
+    );
+    expect(selfPromoteRes.rows).toHaveLength(0);
+    await expect(
+      runAsAuthenticated(
+        adminUser,
+        `update public.household_members set role = 'OWNER' where household_id = '${hhId}' and user_id = '${unconsentedUser}';`,
+      ),
+    ).rejects.toThrow(/row-level security/i);
+    const delOwnerRes = await runAsAuthenticated(
+      adminUser,
+      `delete from public.household_members where household_id = '${hhId}' and user_id = '${u1}' returning id;`,
+    );
+    expect(delOwnerRes.rows).toHaveLength(0);
+
+    // SEC-3: Outsider cannot inject a composition version into another user's catalog item.
+    await expect(
+      runAsAuthenticated(
+        outsiderUser,
+        `insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, created_by_user_id)
+         values ('${selfVerifyItemId}', 2, true, '${outsiderUser}');`,
+      ),
+    ).rejects.toThrow(/row-level security/i);
+
+    // SEC-7: Authenticated member cannot delete feeding_events (protecting feeding_snapshots) or spoof logged_by_user_id.
+    const delFeedRes = await runAsAuthenticated(
+      u1,
+      `delete from public.feeding_events where id = '${feedId}' returning id;`,
+    );
+    expect(delFeedRes.rows).toHaveLength(0);
+    await expect(
+      runAsAuthenticated(
+        adminUser,
+        `insert into public.feeding_events (household_id, dog_id, client_operation_id, fed_at, logged_by_user_id)
+         values ('${hhId}', '${dogId}', 'spoof-op-1', now(), '${u1}');`,
+      ),
+    ).rejects.toThrow(/row-level security/i);
+
+    // SEC-8: Unconsented household member cannot write to storage_locations or planned_meals.
+    await expect(
+      runAsAuthenticated(
+        unconsentedUser,
+        `insert into public.storage_locations (household_id, name, location_type)
+         values ('${hhId}', 'Unauthorized Freezer', 'FREEZER');`,
+      ),
+    ).rejects.toThrow(/row-level security/i);
+    await expect(
+      runAsAuthenticated(
+        unconsentedUser,
+        `insert into public.planned_meals (meal_plan_id, dog_id, planned_date, meal_slot)
+         values ('${planAId}', '${dogId}', '2026-12-10', 1);`,
+      ),
+    ).rejects.toThrow(/row-level security/i);
+
+    // Cross-household isolation: outsider sees 0 dogs from hhId.
+    const outsiderDogs = await runAsAuthenticated(
+      outsiderUser,
+      `select id from public.dogs where household_id = '${hhId}';`,
+    );
+    expect(outsiderDogs.rows).toHaveLength(0);
+
+    // SEC-5: Email-bound invitation redemption RPC rejects wrong email and accepts matching email.
+    await pg.exec(`
+      insert into public.invitations (household_id, invited_email, role, invite_code, created_by_user_id, expires_at)
+      values ('${hhId}', 'outsider@barfiq.cz', 'MEMBER', 'BARF-SECURE-TOKEN-1', '${u1}', now() + interval '7 days');
+    `);
+    await expect(
+      runAsAuthenticated(u2, `select public.redeem_household_invitation('BARF-SECURE-TOKEN-1');`),
+    ).rejects.toThrow(/email does not match/i);
+    const redeemed = await runAsAuthenticated<{ redeem_household_invitation: string }>(
+      outsiderUser,
+      `select public.redeem_household_invitation('BARF-SECURE-TOKEN-1');`,
+    );
+    expect(redeemed.rows[0].redeem_household_invitation).toBeTruthy();
 
     await pg.close();
   });

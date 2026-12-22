@@ -35,6 +35,7 @@ import {
   type AppUser,
   type CatalogItem,
   type CatalogItemType,
+  type CommunityVerification,
   type CompositionReport,
   type Dog,
   type DogProfileVersion,
@@ -65,6 +66,7 @@ import {
   type ShoppingList,
   type StockLot,
   type StockReservation,
+  type StockTransaction,
   type StorageLocation,
   type StorageLocationType,
   type SyncQueueItem,
@@ -73,12 +75,18 @@ import {
 } from '../types/domain';
 import { barfiqDb, type BarfiqDatabase } from './barfiqDb';
 
-function makeId(prefix: string): string {
-  const randomPart =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  return `${prefix}-${randomPart}`;
+let syncQueueOrderSeq = 0;
+
+// We generate standard RFC 4122 UUIDs so every offline record uploads cleanly into PostgreSQL uuid columns.
+function makeId(_prefix?: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (ch) => {
+    const r = Math.floor(Math.random() * 16);
+    const v = ch === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
 }
 
 function nowIso(): string {
@@ -143,14 +151,67 @@ export class BarfiqRepository {
   }
 
   // We idempotently top up the local offline shelves with breeds, USDA staples, commercial items, and community recipes.
-  // Because each reference record carries a stable ID, repeating this step updates defaults without creating duplicates or touching user data.
+  // Once a database matches our current seed version and has populated shelves, repeat launches skip bulk writes in <5 ms (PERF-5).
   async ensureReferenceDataSeeded(): Promise<void> {
-    await this.db.dogBreeds.bulkPut(DOG_BREEDS);
-    await this.db.ingredients.bulkPut(SEED_INGREDIENTS);
-    await this.db.catalogItems.bulkPut(SEED_CATALOG_ITEMS);
-    await this.db.productCompositionVersions.bulkPut(SEED_COMPOSITION_VERSIONS);
-    await this.db.recipes.bulkPut(SEED_COMMUNITY_RECIPES);
-    await this.db.recipeVersions.bulkPut(SEED_COMMUNITY_RECIPE_VERSIONS);
+    const seedVersion = '2026-12-22-v2.2';
+    const seedKey = `barfiq_seed_ver:${this.db.name}`;
+    try {
+      if (globalThis.localStorage?.getItem(seedKey) === seedVersion) {
+        const [breedCount, catalogCount] = await Promise.all([
+          this.db.dogBreeds.count(),
+          this.db.catalogItems.count(),
+        ]);
+        if (breedCount >= DOG_BREEDS.length && catalogCount >= SEED_CATALOG_ITEMS.length) {
+          return;
+        }
+      }
+    } catch {
+      // Continue with full seed if localStorage is unavailable.
+    }
+
+    await this.db.transaction(
+      'rw',
+      [
+        this.db.dogBreeds,
+        this.db.ingredients,
+        this.db.catalogItems,
+        this.db.productCompositionVersions,
+        this.db.recipes,
+        this.db.recipeVersions,
+      ],
+      async () => {
+        const [existingCompKeys, existingRecipeVerKeys] = await Promise.all([
+          this.db.productCompositionVersions.toCollection().primaryKeys(),
+          this.db.recipeVersions.toCollection().primaryKeys(),
+        ]);
+        const compKeySet = new Set(existingCompKeys);
+        const recipeVerKeySet = new Set(existingRecipeVerKeys);
+
+        const missingCompVersions = SEED_COMPOSITION_VERSIONS.filter((v) => !compKeySet.has(v.id));
+        const missingRecipeVersions = SEED_COMMUNITY_RECIPE_VERSIONS.filter(
+          (v) => !recipeVerKeySet.has(v.id),
+        );
+
+        await Promise.all([
+          this.db.dogBreeds.bulkPut(DOG_BREEDS),
+          this.db.ingredients.bulkPut(SEED_INGREDIENTS),
+          this.db.catalogItems.bulkPut(SEED_CATALOG_ITEMS),
+          missingCompVersions.length > 0
+            ? this.db.productCompositionVersions.bulkAdd(missingCompVersions)
+            : Promise.resolve(),
+          this.db.recipes.bulkPut(SEED_COMMUNITY_RECIPES),
+          missingRecipeVersions.length > 0
+            ? this.db.recipeVersions.bulkAdd(missingRecipeVersions)
+            : Promise.resolve(),
+        ]);
+      },
+    );
+
+    try {
+      globalThis.localStorage?.setItem(seedKey, seedVersion);
+    } catch {
+      // ignore
+    }
   }
 
   // We record an offline mutation in the outbound sync tray using an idempotency key so duplicates never stack up.
@@ -166,6 +227,7 @@ export class BarfiqRepository {
     if (existing) {
       return;
     }
+    syncQueueOrderSeq += 1;
     await this.db.syncQueue.add({
       id: makeId('sq'),
       idempotencyKey: key,
@@ -173,7 +235,7 @@ export class BarfiqRepository {
       entityId,
       operation,
       payloadJson: JSON.stringify(payload),
-      createdAt: nowIso(),
+      createdAt: `${nowIso()}#${String(syncQueueOrderSeq).padStart(8, '0')}`,
       attempts: 0,
       lastError: null,
     });
@@ -213,7 +275,7 @@ export class BarfiqRepository {
       email: user.email.trim().toLowerCase(),
       displayName: user.displayName.trim() || user.email.trim().split('@')[0],
     };
-    await this.db.transaction('rw', [this.db.users], async () => {
+    await this.db.transaction('rw', [this.db.users, this.db.syncQueue], async () => {
       const existingByEmail = await this.db.users
         .where('email')
         .equals(normalized.email)
@@ -222,6 +284,7 @@ export class BarfiqRepository {
         await this.db.users.delete(existingByEmail.id);
       }
       await this.db.users.put(normalized);
+      await this.enqueueSync('users', normalized.id, 'UPSERT', normalized, `user:${normalized.id}`);
     });
     return normalized;
   }
@@ -314,6 +377,10 @@ export class BarfiqRepository {
         await this.db.householdMembers.add(ownerMember);
         await this.db.storageLocations.bulkAdd(defaultLocations);
         await this.enqueueSync('households', household.id, 'UPSERT', household);
+        await this.enqueueSync('household_members', ownerMember.id, 'UPSERT', ownerMember);
+        for (const loc of defaultLocations) {
+          await this.enqueueSync('storage_locations', loc.id, 'UPSERT', loc);
+        }
       },
     );
 
@@ -322,11 +389,15 @@ export class BarfiqRepository {
 
   async getUserHouseholds(userId: string): Promise<Array<{ household: Household; role: HouseholdRole }>> {
     const memberships = await this.db.householdMembers.where('userId').equals(userId).toArray();
+    if (memberships.length === 0) {
+      return [];
+    }
+    const households = await this.db.households.bulkGet(memberships.map((m) => m.householdId));
     const results: Array<{ household: Household; role: HouseholdRole }> = [];
-    for (const m of memberships) {
-      const hh = await this.db.households.get(m.householdId);
+    for (let i = 0; i < memberships.length; i += 1) {
+      const hh = households[i];
       if (hh) {
-        results.push({ household: hh, role: m.role });
+        results.push({ household: hh, role: memberships[i].role });
       }
     }
     return results;
@@ -355,15 +426,23 @@ export class BarfiqRepository {
   ): Promise<HouseholdInvitation> {
     await this.requireHouseholdRole(householdId, actorUserId, ['OWNER', 'ADMIN']);
 
+    // We draw 128 bits of cryptographically strong randomness so invite codes cannot be guessed.
+    const randomBytes = new Uint8Array(16);
+    crypto.getRandomValues(randomBytes);
+    const tokenHex = Array.from(randomBytes, (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+    const createdAt = nowIso();
+    const expiresAt = new Date(Date.parse(createdAt) + 7 * 24 * 60 * 60 * 1000).toISOString();
+
     const invitation: HouseholdInvitation = {
       id: makeId('inv'),
       householdId,
       invitedEmail: invitedEmail.trim().toLowerCase(),
       role,
-      inviteCode: `BARF-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
+      inviteCode: `BARF-${tokenHex}`,
       status: 'PENDING',
       createdByUserId: actorUserId,
-      createdAt: nowIso(),
+      createdAt,
+      expiresAt,
       syncStatus: 'PENDING_UPLOAD',
     };
     await this.db.invitations.add(invitation);
@@ -375,6 +454,13 @@ export class BarfiqRepository {
     const invite = await this.db.invitations.where('inviteCode').equals(inviteCode.trim().toUpperCase()).first();
     if (!invite || invite.status !== 'PENDING') {
       throw new Error('Neplatný nebo již použitý zvací kód.');
+    }
+    if (invite.expiresAt && Date.parse(invite.expiresAt) <= Date.now()) {
+      await this.db.invitations.update(invite.id, { status: 'EXPIRED' });
+      throw new Error('Platnost zvacího kódu již vypršela.');
+    }
+    if (invite.invitedEmail.trim().toLowerCase() !== user.email.trim().toLowerCase()) {
+      throw new Error('Tento zvací kód je určen pro jinou e-mailovou adresu.');
     }
 
     const existing = await this.db.householdMembers
@@ -396,9 +482,12 @@ export class BarfiqRepository {
       syncStatus: 'PENDING_UPLOAD',
     };
 
-    await this.db.transaction('rw', [this.db.invitations, this.db.householdMembers], async () => {
-      await this.db.invitations.update(invite.id, { status: 'ACCEPTED' });
+    await this.db.transaction('rw', [this.db.invitations, this.db.householdMembers, this.db.syncQueue], async () => {
+      await this.db.invitations.update(invite.id, { status: 'ACCEPTED', syncStatus: 'PENDING_UPLOAD' });
       await this.db.householdMembers.add(member);
+      // We place both the accepted invite and the new member into the outbound tray so the cloud stays in step.
+      await this.enqueueSync('invitations', invite.id, 'UPSERT', { ...invite, status: 'ACCEPTED' });
+      await this.enqueueSync('household_members', member.id, 'UPSERT', member);
     });
 
     return member;
@@ -411,9 +500,18 @@ export class BarfiqRepository {
     nextRole: HouseholdRole,
   ): Promise<void> {
     await this.requireHouseholdRole(householdId, actorUserId, ['OWNER']);
-    await this.db.householdMembers.update(targetMemberId, {
+    const target = await this.db.householdMembers.get(targetMemberId);
+    if (!target || target.householdId !== householdId) {
+      throw new Error('Člen domácnosti nebyl nalezen.');
+    }
+    const updated: HouseholdMember = {
+      ...target,
       role: nextRole,
       syncStatus: 'PENDING_UPLOAD',
+    };
+    await this.db.transaction('rw', [this.db.householdMembers, this.db.syncQueue], async () => {
+      await this.db.householdMembers.put(updated);
+      await this.enqueueSync('household_members', updated.id, 'UPSERT', updated);
     });
   }
 
@@ -524,7 +622,10 @@ export class BarfiqRepository {
         await this.db.dogs.add(dog);
         await this.db.dogProfileVersions.add(v1);
         await this.db.weightRecords.add(initialWeight);
+        // We send the dog first, then its initial snapshot and starting weight so cloud links stay valid.
         await this.enqueueSync('dogs', dog.id, 'UPSERT', dog);
+        await this.enqueueSync('dog_profile_versions', v1.id, 'UPSERT', v1);
+        await this.enqueueSync('weight_records', initialWeight.id, 'UPSERT', initialWeight);
       },
     );
 
@@ -588,6 +689,7 @@ export class BarfiqRepository {
         await this.db.dogs.put(updated);
         await this.db.dogProfileVersions.add(nextVersion);
         await this.enqueueSync('dogs', updated.id, 'UPSERT', updated);
+        await this.enqueueSync('dog_profile_versions', nextVersion.id, 'UPSERT', nextVersion);
       },
     );
 
@@ -606,20 +708,31 @@ export class BarfiqRepository {
     const todayIso = nowIso().slice(0, 10);
     const result = evaluatePlansAfterRestrictionChange(plans, meals, restrictions, ctx, todayIso);
 
-    await this.db.transaction('rw', [this.db.mealPlans, this.db.plannedMeals], async () => {
+    await this.db.transaction('rw', [this.db.mealPlans, this.db.plannedMeals, this.db.syncQueue], async () => {
+      const ts = nowIso();
       for (const planId of result.flaggedPlanIds) {
-        await this.db.mealPlans.update(planId, {
+        const existingPlan = await this.db.mealPlans.get(planId);
+        if (!existingPlan) continue;
+        const updatedPlan: MealPlan = {
+          ...existingPlan,
           status: 'NEEDS_REVIEW',
           reviewReason: 'Změna alergií nebo omezení psa vyžaduje revizi jídelníčku.',
-          updatedAt: nowIso(),
+          updatedAt: ts,
           syncStatus: 'PENDING_UPLOAD',
-        });
+        };
+        await this.db.mealPlans.put(updatedPlan);
+        await this.enqueueSync('meal_plans', updatedPlan.id, 'UPSERT', updatedPlan);
       }
       for (const mealId of result.flaggedMealIds) {
-        await this.db.plannedMeals.update(mealId, {
+        const existingMeal = await this.db.plannedMeals.get(mealId);
+        if (!existingMeal) continue;
+        const updatedMeal: PlannedMeal = {
+          ...existingMeal,
           needsReview: true,
           reviewReason: result.reasonsByMealId[mealId] ?? 'Konflikt s omezením psa',
-        });
+        };
+        await this.db.plannedMeals.put(updatedMeal);
+        await this.enqueueSync('planned_meals', updatedMeal.id, 'UPSERT', updatedMeal);
       }
     });
 
@@ -689,8 +802,7 @@ export class BarfiqRepository {
       'rw',
       [this.db.stockLots, this.db.stockTransactions, this.db.syncQueue],
       async () => {
-        await this.db.stockLots.add(lot);
-        await this.db.stockTransactions.add({
+        const stockTx: StockTransaction = {
           id: makeId('stx'),
           householdId: lot.householdId,
           stockLotId: lot.id,
@@ -702,8 +814,11 @@ export class BarfiqRepository {
           createdByUserId: actorUserId,
           createdAt: ts,
           syncStatus: 'PENDING_UPLOAD',
-        });
+        };
+        await this.db.stockLots.add(lot);
+        await this.db.stockTransactions.add(stockTx);
         await this.enqueueSync('stock_lots', lot.id, 'UPSERT', lot);
+        await this.enqueueSync('stock_transactions', stockTx.id, 'UPSERT', stockTx, stockTx.idempotencyKey);
       },
     );
 
@@ -888,6 +1003,7 @@ export class BarfiqRepository {
       await this.db.recipes.add(recipe);
       await this.db.recipeVersions.add(version);
       await this.enqueueSync('recipes', recipe.id, 'UPSERT', recipe);
+      await this.enqueueSync('recipe_versions', version.id, 'UPSERT', version);
     });
 
     return { recipe, version };
@@ -922,13 +1038,17 @@ export class BarfiqRepository {
       createdAt: ts,
     });
 
-    await this.db.transaction('rw', [this.db.recipes, this.db.recipeVersions], async () => {
-      await this.db.recipeVersions.add(next);
-      await this.db.recipes.update(recipe.id, {
+    await this.db.transaction('rw', [this.db.recipes, this.db.recipeVersions, this.db.syncQueue], async () => {
+      const updatedRecipe: Recipe = {
+        ...recipe,
         activeVersionId: next.id,
         updatedAt: ts,
         syncStatus: 'PENDING_UPLOAD',
-      });
+      };
+      await this.db.recipeVersions.add(next);
+      await this.db.recipes.put(updatedRecipe);
+      await this.enqueueSync('recipe_versions', next.id, 'UPSERT', next);
+      await this.enqueueSync('recipes', updatedRecipe.id, 'UPSERT', updatedRecipe);
     });
 
     return next;
@@ -1136,6 +1256,10 @@ export class BarfiqRepository {
       async () => {
         await this.db.feedingEvents.add(event);
         await this.db.feedingSnapshots.add(snapshot);
+        // We place the meal record and its frozen nutrition receipt into the outbound tray right behind each other
+        // so the receipt actually reaches the cloud before 90-day housekeeping can ever clean it locally.
+        await this.enqueueSync('feeding_events', event.id, 'UPSERT', event, `fe:${clientOpId}`);
+        await this.enqueueSync('feeding_snapshots', snapshot.id, 'UPSERT', snapshot, `fs:${clientOpId}`);
 
         // Apply one single idempotent deduction per stocked item inside the same transaction.
         for (let idx = 0; idx < input.items.length; idx += 1) {
@@ -1160,9 +1284,13 @@ export class BarfiqRepository {
           }
 
           const gramsPerPortion = lot.initialGrams / Math.max(1, lot.initialPortions);
-          const portionsUsed = Math.max(1, Math.round(item.grams / Math.max(1, gramsPerPortion)));
           const nextRemainingGrams = Math.max(0, Math.round((lot.remainingGrams - item.grams) * 10) / 10);
-          const nextRemainingPortions = Math.max(0, lot.remainingPortions - portionsUsed);
+          // For bulk bags we derive remaining portions from remaining weight so partial feeds never falsely show 0 portions (CQ-7).
+          const nextRemainingPortions =
+            nextRemainingGrams <= 0
+              ? 0
+              : Math.max(1, Math.round(nextRemainingGrams / Math.max(1, gramsPerPortion)));
+          const portionsUsed = Math.max(0, lot.remainingPortions - nextRemainingPortions);
 
           await this.db.stockTransactions.add({
             id: makeId('stx'),
@@ -1226,8 +1354,6 @@ export class BarfiqRepository {
             txKey,
           );
         }
-
-        await this.enqueueSync('feeding_events', event.id, 'UPSERT', event, `fe:${clientOpId}`);
       },
     );
 
@@ -1311,11 +1437,30 @@ export class BarfiqRepository {
           createdAt: ts,
           updatedAt: ts,
         };
-        generated = { ...generated, plan: persistedPlan };
+        // We swap deterministic domain meal IDs for real UUIDs so PostgreSQL accepts planned_meals rows cleanly.
+        const mealIdMap = new Map<string, string>();
+        const persistedMeals: PlannedMeal[] = generated.meals.map((m) => {
+          const uuid = makeId('pm');
+          mealIdMap.set(m.id, uuid);
+          return { ...m, id: uuid };
+        });
+        const remappedAllocations = generated.reservedAllocations.map((alloc) => ({
+          ...alloc,
+          plannedMealId: mealIdMap.get(alloc.plannedMealId) ?? alloc.plannedMealId,
+        }));
+        generated = {
+          ...generated,
+          plan: persistedPlan,
+          meals: persistedMeals,
+          reservedAllocations: remappedAllocations,
+        };
 
         await this.db.mealPlans.add(persistedPlan);
-        await this.db.plannedMeals.bulkAdd(generated.meals);
+        await this.db.plannedMeals.bulkAdd(persistedMeals);
         await this.enqueueSync('meal_plans', persistedPlan.id, 'UPSERT', persistedPlan);
+        for (const mealRow of persistedMeals) {
+          await this.enqueueSync('planned_meals', mealRow.id, 'UPSERT', mealRow);
+        }
 
         // Persist atomic reservation locks enforcing sum(Allocation) <= AvailableStock for each lot.
         const lockExp = `${persistedPlan.endDate}T23:59:59Z`;
@@ -1492,6 +1637,23 @@ export class BarfiqRepository {
           }
         }
 
+        await this.db.plannedMeals.bulkPut(optimized);
+        const updatedPlan: MealPlan = {
+          ...plan,
+          mode: 'OPTIMIZE',
+          status: 'ACTIVE',
+          reviewReason: null,
+          version: plan.version + 1,
+          updatedAt: ts,
+          syncStatus: 'PENDING_UPLOAD',
+        };
+        await this.db.mealPlans.put(updatedPlan);
+        // We send the updated plan and its meals before locking stock so cloud records never hit missing parents.
+        await this.enqueueSync('meal_plans', plan.id, 'UPSERT', updatedPlan);
+        for (const mealRow of optimized) {
+          await this.enqueueSync('planned_meals', mealRow.id, 'UPSERT', mealRow);
+        }
+
         if (newReservations.length > 0) {
           await this.db.stockReservations.bulkAdd(newReservations);
           for (const resRow of newReservations) {
@@ -1504,19 +1666,6 @@ export class BarfiqRepository {
             );
           }
         }
-
-        await this.db.plannedMeals.bulkPut(optimized);
-        const updatedPlan: MealPlan = {
-          ...plan,
-          mode: 'OPTIMIZE',
-          status: 'ACTIVE',
-          reviewReason: null,
-          version: plan.version + 1,
-          updatedAt: ts,
-          syncStatus: 'PENDING_UPLOAD',
-        };
-        await this.db.mealPlans.put(updatedPlan);
-        await this.enqueueSync('meal_plans', plan.id, 'UPSERT', updatedPlan);
       },
     );
 
@@ -1612,6 +1761,7 @@ export class BarfiqRepository {
             syncStatus: 'PENDING_UPLOAD',
           };
           await this.db.mealPlans.add(plan);
+          await this.enqueueSync('meal_plans', plan.id, 'UPSERT', plan);
         }
 
         meal = {
@@ -1634,6 +1784,7 @@ export class BarfiqRepository {
           reviewReason: verdict.canAutoPlan ? null : `${input.label || lot.label}: ${verdict.status}`,
         };
         await this.db.plannedMeals.add(meal);
+        await this.enqueueSync('planned_meals', meal.id, 'UPSERT', meal);
 
         const lockToken = `lock:${plan.id}:${meal.id}:${lot.id}:${Date.now()}`;
         const reservation: StockReservation = {
@@ -1669,9 +1820,14 @@ export class BarfiqRepository {
     }
     await this.requireHouseholdRole(plan.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
 
-    const [meals, stockLots, restrictions, ctx] = await Promise.all([
+    const [meals, stockLots, activeReservations, restrictions, ctx] = await Promise.all([
       this.db.plannedMeals.where('mealPlanId').equals(mealPlanId).toArray(),
       this.db.stockLots.where('householdId').equals(plan.householdId).toArray(),
+      this.db.stockReservations
+        .where('householdId')
+        .equals(plan.householdId)
+        .filter((r) => r.status === 'ACTIVE')
+        .toArray(),
       this.db.dogRestrictions.where('dogId').equals(plan.dogId).toArray(),
       this.buildEligibilityContext(plan.householdId),
     ]);
@@ -1695,12 +1851,18 @@ export class BarfiqRepository {
       ctx,
       list.id,
       plan.householdId,
-    );
+      activeReservations,
+      ts,
+    ).map((item) => ({ ...item, id: makeId('sitem') }));
 
-    await this.db.transaction('rw', [this.db.shoppingLists, this.db.shoppingItems], async () => {
+    await this.db.transaction('rw', [this.db.shoppingLists, this.db.shoppingItems, this.db.syncQueue], async () => {
       await this.db.shoppingLists.add(list);
+      await this.enqueueSync('shopping_lists', list.id, 'UPSERT', list);
       if (items.length > 0) {
         await this.db.shoppingItems.bulkAdd(items);
+        for (const item of items) {
+          await this.enqueueSync('shopping_items', item.id, 'UPSERT', item);
+        }
       }
     });
 
@@ -1762,12 +1924,17 @@ export class BarfiqRepository {
       ctx,
       shoppingListId: list.id,
       householdId: dog.householdId,
-    });
+      referenceDateIso: ts,
+    }).map((item) => ({ ...item, id: makeId('sitem') }));
 
-    await this.db.transaction('rw', [this.db.shoppingLists, this.db.shoppingItems], async () => {
+    await this.db.transaction('rw', [this.db.shoppingLists, this.db.shoppingItems, this.db.syncQueue], async () => {
       await this.db.shoppingLists.add(list);
+      await this.enqueueSync('shopping_lists', list.id, 'UPSERT', list);
       if (items.length > 0) {
         await this.db.shoppingItems.bulkAdd(items);
+        for (const item of items) {
+          await this.enqueueSync('shopping_items', item.id, 'UPSERT', item);
+        }
       }
     });
 
@@ -1778,9 +1945,18 @@ export class BarfiqRepository {
     itemId: string,
     patch: { manualPrice?: number | null; isPurchased?: boolean },
   ): Promise<void> {
-    await this.db.shoppingItems.update(itemId, {
+    const existing = await this.db.shoppingItems.get(itemId);
+    if (!existing) {
+      return;
+    }
+    const updated: ShoppingItem = {
+      ...existing,
       ...patch,
       syncStatus: 'PENDING_UPLOAD',
+    };
+    await this.db.transaction('rw', [this.db.shoppingItems, this.db.syncQueue], async () => {
+      await this.db.shoppingItems.put(updated);
+      await this.enqueueSync('shopping_items', updated.id, 'UPSERT', updated);
     });
   }
 
@@ -1808,7 +1984,10 @@ export class BarfiqRepository {
       ...input,
       syncStatus: 'PENDING_UPLOAD',
     };
-    await this.db.weightRecords.add(record);
+    await this.db.transaction('rw', [this.db.weightRecords, this.db.syncQueue], async () => {
+      await this.db.weightRecords.add(record);
+      await this.enqueueSync('weight_records', record.id, 'UPSERT', record);
+    });
     await this.updateDog(actorUserId, input.dogId, {
       currentWeightKg: input.weightKg,
       bcs: input.bcs,
@@ -1911,7 +2090,9 @@ export class BarfiqRepository {
       async () => {
         await this.db.productCompositionVersions.add(comp);
         await this.db.catalogItems.add(item);
+        // We send the parent product before its v1 composition so cloud links always resolve.
         await this.enqueueSync('catalog_items', item.id, 'UPSERT', item);
+        await this.enqueueSync('product_composition_versions', comp.id, 'UPSERT', comp);
       },
     );
 
@@ -1994,15 +2175,17 @@ export class BarfiqRepository {
       .equals([catalogItemId, verifierUserId])
       .first();
 
+    let createdVote: CommunityVerification | null = null;
     if (!existingVote) {
-      await this.db.communityVerifications.add({
+      createdVote = {
         id: makeId('cver'),
         catalogItemId,
         userId: verifierUserId,
         isAdminApproval,
         confirmedAt: nowIso(),
         syncStatus: 'PENDING_UPLOAD',
-      });
+      };
+      await this.db.communityVerifications.add(createdVote);
     }
 
     const votes = await this.db.communityVerifications
@@ -2024,7 +2207,13 @@ export class BarfiqRepository {
       syncStatus: 'PENDING_UPLOAD',
     };
 
-    await this.db.catalogItems.put(updated);
+    await this.db.transaction('rw', [this.db.catalogItems, this.db.syncQueue], async () => {
+      await this.db.catalogItems.put(updated);
+      // We send the vote row to the cloud so the database trigger safely promotes the product without bypassing governance locks.
+      if (createdVote) {
+        await this.enqueueSync('community_verifications', createdVote.id, 'UPSERT', createdVote);
+      }
+    });
     return updated;
   }
 
@@ -2042,12 +2231,13 @@ export class BarfiqRepository {
       createdAt: nowIso(),
       syncStatus: 'PENDING_UPLOAD',
     };
-    await this.db.transaction('rw', [this.db.compositionReports, this.db.catalogItems], async () => {
+    await this.db.transaction('rw', [this.db.compositionReports, this.db.catalogItems, this.db.syncQueue], async () => {
       await this.db.compositionReports.add(report);
       await this.db.catalogItems.update(catalogItemId, {
         verificationStatus: 'FLAGGED',
         updatedAt: nowIso(),
       });
+      await this.enqueueSync('composition_reports', report.id, 'UPSERT', report);
     });
     return report;
   }
@@ -2059,10 +2249,19 @@ export class BarfiqRepository {
     if (duplicateItemId === canonicalItemId) {
       return;
     }
-    await this.db.catalogItems.update(duplicateItemId, {
+    const existing = await this.db.catalogItems.get(duplicateItemId);
+    if (!existing) {
+      return;
+    }
+    const updated: CatalogItem = {
+      ...existing,
       mergedIntoCatalogItemId: canonicalItemId,
       updatedAt: nowIso(),
       syncStatus: 'PENDING_UPLOAD',
+    };
+    await this.db.transaction('rw', [this.db.catalogItems, this.db.syncQueue], async () => {
+      await this.db.catalogItems.put(updated);
+      await this.enqueueSync('catalog_items', updated.id, 'UPSERT', updated);
     });
   }
 }

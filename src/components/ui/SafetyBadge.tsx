@@ -34,7 +34,6 @@ export function SafetyBadge({ status, result, showTrace = false }: SafetyBadgePr
       <span
         className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold tracking-wide"
         style={{ backgroundColor: palette.bg, color: palette.fg }}
-        role="status"
       >
         <Icon size={15} strokeWidth={2} aria-hidden="true" />
         <span>{t(`safety.${status}`)}</span>

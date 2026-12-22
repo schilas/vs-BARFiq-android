@@ -42,6 +42,8 @@ export function DiaryView() {
   const [overrideConfirmed, setOverrideConfirmed] = useState(false);
   const [periodDays, setPeriodDays] = useState<1 | 7 | 14 | 21 | 30 | 60>(7);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [logError, setLogError] = useState<string | null>(null);
+  const [logBusy, setLogBusy] = useState(false);
   const [olderCloudFeedings, setOlderCloudFeedings] = useState<FeedingEvent[]>([]);
   const [olderCloudNote, setOlderCloudNote] = useState<string | null>(null);
 
@@ -205,7 +207,7 @@ export function DiaryView() {
 
   const handleLogSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeSource || !liveVerdict) {
+    if (logBusy || !activeSource || !liveVerdict) {
       return;
     }
     const numericGrams = Number(grams);
@@ -215,23 +217,35 @@ export function DiaryView() {
     if (liveVerdict.requiresWarningOnManualLog && !overrideConfirmed) {
       return;
     }
+    const parsedFedAt = Date.parse(fedAt);
+    const safeFedAtIso = Number.isNaN(parsedFedAt) ? new Date().toISOString() : new Date(parsedFedAt).toISOString();
 
-    await repo.logFeedingEvent(currentUser.id, {
-      householdId: activeHouseholdId,
-      dogId: activeDog.id,
-      fedAt: new Date(fedAt).toISOString(),
-      items: [
-        {
-          refKind: activeSource.refKind,
-          refId: activeSource.refId,
-          label: activeSource.label,
-          grams: numericGrams,
-          stockLotId: activeSource.stockLotId,
-        },
-      ],
-      notes,
-      hadSafetyOverride: liveVerdict.requiresWarningOnManualLog,
-    });
+    setLogBusy(true);
+    setLogError(null);
+    try {
+      await repo.logFeedingEvent(currentUser.id, {
+        householdId: activeHouseholdId,
+        dogId: activeDog.id,
+        fedAt: safeFedAtIso,
+        items: [
+          {
+            refKind: activeSource.refKind,
+            refId: activeSource.refId,
+            label: activeSource.label,
+            grams: numericGrams,
+            stockLotId: activeSource.stockLotId,
+          },
+        ],
+        notes,
+        hadSafetyOverride: liveVerdict.requiresWarningOnManualLog,
+      });
+    } catch (err) {
+      setLogError(err instanceof Error ? err.message : 'Nepodařilo se uložit krmení.');
+      setLogBusy(false);
+      return;
+    } finally {
+      setLogBusy(false);
+    }
 
     setNotes('');
     setOverrideConfirmed(false);
@@ -352,14 +366,23 @@ export function DiaryView() {
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="submit"
-                disabled={Boolean(liveVerdict?.requiresWarningOnManualLog && !overrideConfirmed)}
+                disabled={logBusy || Boolean(liveVerdict?.requiresWarningOnManualLog && !overrideConfirmed)}
                 className="aura-btn-primary"
               >
                 <PlusCircle size={18} aria-hidden="true" />
                 <span>{t('diary.logFeedingCta')}</span>
               </button>
+              {logError && (
+                <span className="text-sm font-medium" style={{ color: 'var(--text-danger)' }} role="alert">
+                  {logError}
+                </span>
+              )}
               {statusMessage && (
-                <span className="inline-flex items-center gap-1.5 text-sm font-medium" style={{ color: 'var(--aura-phthalo)' }}>
+                <span
+                  className="inline-flex items-center gap-1.5 text-sm font-medium"
+                  style={{ color: 'var(--text-accent)' }}
+                  role="status"
+                >
                   <CheckCircle2 size={16} aria-hidden="true" />
                   {statusMessage}
                 </span>
@@ -417,6 +440,7 @@ export function DiaryView() {
                 <button
                   key={d}
                   type="button"
+                  aria-pressed={periodDays === d}
                   onClick={() => setPeriodDays(d)}
                   className={periodDays === d ? 'aura-btn-primary flex-1 text-xs' : 'aura-btn-secondary flex-1 text-xs'}
                 >
@@ -546,10 +570,10 @@ export function DiaryView() {
             <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr style={{ borderBottom: '1px solid var(--border-strong)' }}>
-                  <th className="py-2 pr-3">{t('diary.colNutrient')}</th>
-                  <th className="py-2 pr-3">{t('diary.colDailyAvg')}</th>
-                  <th className="py-2 pr-3">{t('diary.colTarget')}</th>
-                  <th className="py-2">{t('diary.colStatus')}</th>
+                  <th scope="col" className="py-2 pr-3">{t('diary.colNutrient')}</th>
+                  <th scope="col" className="py-2 pr-3">{t('diary.colDailyAvg')}</th>
+                  <th scope="col" className="py-2 pr-3">{t('diary.colTarget')}</th>
+                  <th scope="col" className="py-2">{t('diary.colStatus')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -627,7 +651,7 @@ export function DiaryView() {
                   {group.isMissingAlert && (
                     <div
                       className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold"
-                      style={{ color: 'var(--safety-verify-bg)' }}
+                      style={{ color: 'var(--text-warning)' }}
                     >
                       <AlertTriangle size={14} aria-hidden="true" />
                       <span>{t('diary.layer2MissingAlert', { days: functionalReport.windowDays })}</span>
@@ -651,7 +675,7 @@ export function DiaryView() {
         </div>
 
         {olderCloudNote && (
-          <p className="mb-3 text-xs" style={{ color: 'var(--text-muted)' }}>
+          <p className="mb-3 text-xs" style={{ color: 'var(--text-muted)' }} role="status">
             {olderCloudNote}
           </p>
         )}

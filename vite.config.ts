@@ -44,6 +44,29 @@ export default defineConfig({
       },
     }),
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('react') || id.includes('scheduler')) return 'vendor-react';
+            if (id.includes('@supabase')) return 'vendor-supabase';
+            if (id.includes('dexie')) return 'vendor-dexie';
+            if (id.includes('i18next')) return 'vendor-i18n';
+            if (
+              id.includes('jspdf') ||
+              id.includes('html2canvas') ||
+              id.includes('canvg') ||
+              id.includes('dompurify')
+            ) {
+              return 'vendor-pdf';
+            }
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   test: {
     environment: 'jsdom',
     globals: true,

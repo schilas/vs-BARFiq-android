@@ -89,8 +89,9 @@ export function generateVetReportPdf(input: VetReportPdfInput): VetReportPdfResu
   };
 
   const addLine = (text: string) => {
-    ensureSpace(6);
     const wrapped = doc.splitTextToSize(toPdfSafeText(text), 180) as string[];
+    // We check remaining vertical page room using the full wrapped line height so multi-line notes never clip off the A4 margin (CQ-10).
+    ensureSpace(wrapped.length * 4.8 + 1);
     doc.text(wrapped, 14, y);
     y += wrapped.length * 4.8;
   };

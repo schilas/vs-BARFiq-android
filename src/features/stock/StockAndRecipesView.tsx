@@ -1,7 +1,7 @@
 // We track Freezer, Fridge, and Pantry packs by soonest expiry (FEFO) and build versioned freezer batches.
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlertTriangle, ChefHat, PackagePlus, Snowflake } from 'lucide-react';
+import { AlertTriangle, ChefHat, PackagePlus, Snowflake, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { useAppContext } from '../../context/AppContext';
@@ -41,6 +41,8 @@ export function StockAndRecipesView() {
   const [batchYieldGrams, setBatchYieldGrams] = useState('1750');
   const [batchPortions, setBatchPortions] = useState('5');
   const [batchFeedback, setBatchFeedback] = useState<string | null>(null);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [editingRecipeId, setEditingRecipeId] = useState('');
 
   const ingredients = useLiveQuery(() => db.ingredients.toArray(), [db]) ?? [];
@@ -202,27 +204,36 @@ export function StockAndRecipesView() {
 
   const handleProduceBatch = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     const selectedId = batchRecipeId || householdRecipes[0]?.id;
     const loc = locations.find((l) => l.locationType === 'FREEZER') ?? locations[0];
     if (!selectedId || !loc) return;
 
-    const produced = await repo.produceRecipeBatch(currentUser.id, {
-      householdId: activeHouseholdId,
-      recipeId: selectedId,
-      storageLocationId: loc.id,
-      locationType: loc.locationType,
-      actualYieldGrams: Math.max(1, Number(batchYieldGrams) || 1000),
-      portionCount: Math.max(1, Number(batchPortions) || 4),
-      batchCode: `D-${new Date().toISOString().slice(5, 10)}`,
-      preparedAt: new Date().toISOString(),
-      expiresAt: `${stockExpires}T23:59:59Z`,
-    });
-    setBatchFeedback(
-      t('stock.batchSavedFeedback', {
-        portions: produced.lot.initialPortions,
-        grams: produced.gramsPerPortion,
-      }),
-    );
+    setBusy(true);
+    setBatchError(null);
+    try {
+      const produced = await repo.produceRecipeBatch(currentUser.id, {
+        householdId: activeHouseholdId,
+        recipeId: selectedId,
+        storageLocationId: loc.id,
+        locationType: loc.locationType,
+        actualYieldGrams: Math.max(1, Number(batchYieldGrams) || 1000),
+        portionCount: Math.max(1, Number(batchPortions) || 4),
+        batchCode: `D-${new Date().toISOString().slice(5, 10)}`,
+        preparedAt: new Date().toISOString(),
+        expiresAt: `${stockExpires}T23:59:59Z`,
+      });
+      setBatchFeedback(
+        t('stock.batchSavedFeedback', {
+          portions: produced.lot.initialPortions,
+          grams: produced.gramsPerPortion,
+        }),
+      );
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : 'Nepodařilo se uložit dávku.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -304,7 +315,7 @@ export function StockAndRecipesView() {
                       const avail = computeAvailableStockGrams(lot, activeReservations);
                       const reserved = Math.max(0, Math.round((lot.remainingGrams - avail) * 10) / 10);
                       return reserved > 0 ? (
-                        <div className="text-xs font-semibold tabular-nums" style={{ color: 'var(--aura-phthalo)' }}>
+                        <div className="text-xs font-semibold tabular-nums" style={{ color: 'var(--text-accent)' }}>
                           {t('stock.availableVsReserved', { available: avail, reserved })}
                         </div>
                       ) : null;
@@ -445,16 +456,37 @@ export function StockAndRecipesView() {
             </div>
 
             <div className="rounded-lg border p-3" style={{ borderColor: 'var(--border-subtle)' }}>
-              <div className="mb-2 text-xs font-semibold">
-                {t('stock.recipeLinesHeader', { grams: recipeLines.reduce((s, l) => s + l.grams, 0) })}
+              <div className="mb-2 flex items-center justify-between gap-2 text-xs font-semibold">
+                <span>{t('stock.recipeLinesHeader', { grams: recipeLines.reduce((s, l) => s + l.grams, 0) })}</span>
+                {recipeLines.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setRecipeLines([])}
+                    className="cursor-pointer border-0 bg-transparent px-1 text-xs underline"
+                    style={{ color: 'var(--text-danger)' }}
+                  >
+                    {t('app.delete')}
+                  </button>
+                )}
               </div>
               <ul className="m-0 mb-3 list-none space-y-1 p-0 text-xs">
                 {recipeLines.map((line) => {
                   const ing = ingredients.find((i) => i.id === line.refId);
                   return (
-                    <li key={line.id} className="flex items-center justify-between">
+                    <li key={line.id} className="flex items-center justify-between gap-2">
                       <span>{ing ? (locale === 'cs' ? ing.nameCs : ing.nameEn) : line.refId}</span>
-                      <span className="font-display tabular-nums font-semibold">{line.grams} g</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-display tabular-nums font-semibold">{line.grams} g</span>
+                        <button
+                          type="button"
+                          aria-label={`${t('app.delete')} ${ing ? (locale === 'cs' ? ing.nameCs : ing.nameEn) : line.refId}`}
+                          onClick={() => setRecipeLines((prev) => prev.filter((item) => item.id !== line.id))}
+                          className="inline-flex min-h-[36px] min-w-[36px] cursor-pointer items-center justify-center rounded border-0 bg-transparent"
+                          style={{ color: 'var(--text-danger)' }}
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
+                        </button>
+                      </div>
                     </li>
                   );
                 })}
@@ -581,12 +613,17 @@ export function StockAndRecipesView() {
               </div>
             </div>
 
-            <button type="submit" className="aura-btn-primary w-full">
+            <button type="submit" disabled={busy || householdRecipes.length === 0} className="aura-btn-primary w-full">
               {t('stock.produceBatchCta')}
             </button>
 
+            {batchError && (
+              <p className="m-0 text-sm font-medium" style={{ color: 'var(--text-danger)' }} role="alert">
+                {batchError}
+              </p>
+            )}
             {batchFeedback && (
-              <p className="m-0 text-sm font-medium" style={{ color: 'var(--aura-phthalo)' }}>
+              <p className="m-0 text-sm font-medium" style={{ color: 'var(--text-accent)' }} role="status">
                 {batchFeedback}
               </p>
             )}

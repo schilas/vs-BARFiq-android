@@ -21,3 +21,13 @@ file_size_limit = "5MiB"
 enabled = true
 enable_signup = true
 minimum_password_length = 8
+password_requirements = "lower_upper_letters_digits"
+
+[auth.email]
+enable_signup = true
+enable_confirmations = true
+
+[auth.rate_limit]
+email_sent = 10
+sign_in_sign_ups = 30
+token_refresh = 60

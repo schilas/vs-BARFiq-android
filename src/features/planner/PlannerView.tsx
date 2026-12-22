@@ -7,7 +7,7 @@ import { SafetyBadge } from '../../components/ui/SafetyBadge';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { useAppContext } from '../../context/AppContext';
 import { ALLERGEN_GROUP_LABELS } from '../../data/nutrients';
-import { computeAvailableStockGrams } from '../../domain/ilpSolver';
+import { buildReservedGramsByLotMap, computeAvailableStockGrams } from '../../domain/ilpSolver';
 import type { RetrospectiveAuditReport } from '../../domain/retrospectiveShopping';
 import { buildRotationPenalties } from '../../domain/rotationEngine';
 
@@ -24,6 +24,7 @@ export function PlannerView() {
   const [retroAudit, setRetroAudit] = useState<RetrospectiveAuditReport | null>(null);
   const [manualError, setManualError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmReleaseLocks, setConfirmReleaseLocks] = useState(false);
 
   // We pull each active plan together with its meals in one trip so the screen updates smoothly without extra redraws.
   const activeDogId = activeDog?.id ?? null;
@@ -59,10 +60,11 @@ export function PlannerView() {
           .filter((r) => r.status === 'ACTIVE')
           .toArray(),
       ]);
+      const reservedMap = buildReservedGramsByLotMap(activeReservations);
       return lots
         .map((lot) => ({
           lot,
-          availableGrams: computeAvailableStockGrams(lot, activeReservations),
+          availableGrams: computeAvailableStockGrams(lot, reservedMap),
         }))
         .filter((row) => row.availableGrams > 0);
     },
@@ -71,16 +73,25 @@ export function PlannerView() {
 
   const availableStockLots = useMemo(() => householdStockState ?? [], [householdStockState]);
 
+  // We reuse the full repository catalog context (including recipes, commercial mixes, and depleted lots)
+  // so the rotation cooldown banner always matches the planner engine (CQ-9).
+  const fullEligibilityCtx = useLiveQuery(
+    async () => (activeHouseholdId ? await repo.buildEligibilityContext(activeHouseholdId) : null),
+    [repo, activeHouseholdId, recentSnapshots.length, availableStockLots.length],
+  );
+
   const rotationSummary = useMemo(() => {
-    const ctx = {
-      ingredientsById: Object.fromEntries(ingredients.map((i) => [i.id, i])),
-      catalogItemsById: Object.fromEntries(catalogItems.map((c) => [c.id, c])),
-      compositionVersionsById: {},
-      recipeVersionsById: {},
-      stockLotsById: Object.fromEntries(availableStockLots.map((row) => [row.lot.id, row.lot])),
-    };
-    return buildRotationPenalties(recentSnapshots, [], startDate, ctx);
-  }, [ingredients, catalogItems, availableStockLots, recentSnapshots, startDate]);
+    if (!fullEligibilityCtx) {
+      return buildRotationPenalties(recentSnapshots, [], startDate, {
+        ingredientsById: Object.fromEntries(ingredients.map((i) => [i.id, i])),
+        catalogItemsById: Object.fromEntries(catalogItems.map((c) => [c.id, c])),
+        compositionVersionsById: {},
+        recipeVersionsById: {},
+        stockLotsById: Object.fromEntries(availableStockLots.map((row) => [row.lot.id, row.lot])),
+      });
+    }
+    return buildRotationPenalties(recentSnapshots, [], startDate, fullEligibilityCtx);
+  }, [fullEligibilityCtx, ingredients, catalogItems, availableStockLots, recentSnapshots, startDate]);
 
   const manualSourceOptions = useMemo(
     () =>
@@ -281,7 +292,7 @@ export function PlannerView() {
               {t('planner.subtitle', { name: activeDog.name })}
             </p>
             {rotationSummary.penalizedProteins.length > 0 && (
-              <p className="m-0 mt-1 text-xs font-medium" style={{ color: 'var(--aura-phthalo)' }}>
+              <p className="m-0 mt-1 text-xs font-medium" style={{ color: 'var(--text-accent)' }}>
                 {t('planner.rotationActiveBanner', {
                   proteins: rotationSummary.penalizedProteins
                     .map((g) => (locale === 'cs' ? ALLERGEN_GROUP_LABELS[g].cs : ALLERGEN_GROUP_LABELS[g].en))
@@ -348,15 +359,38 @@ export function PlannerView() {
                   <span>{t('planner.generateShoppingCta')}</span>
                 </button>
                 {activePlanReservations.length > 0 && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleReleaseLocks()}
-                    className="aura-btn-secondary"
-                  >
-                    <Unlock size={16} aria-hidden="true" />
-                    <span>{t('planner.releaseLocksCta', { grams: totalReservedGrams })}</span>
-                  </button>
+                  confirmReleaseLocks ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setConfirmReleaseLocks(false);
+                          void handleReleaseLocks();
+                        }}
+                        className="aura-btn-primary text-xs"
+                      >
+                        {t('app.confirmAction')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmReleaseLocks(false)}
+                        className="aura-btn-secondary text-xs"
+                      >
+                        {t('app.cancel')}
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConfirmReleaseLocks(true)}
+                      className="aura-btn-secondary"
+                    >
+                      <Unlock size={16} aria-hidden="true" />
+                      <span>{t('planner.releaseLocksCta', { grams: totalReservedGrams })}</span>
+                    </button>
+                  )
                 )}
               </>
             )}
@@ -456,7 +490,7 @@ export function PlannerView() {
                       {meal.slotName ? meal.slotName : `${t('planner.slotLabel')} ${meal.mealSlot}`}
                     </span>
                     {meal.needsReview && (
-                      <span style={{ color: 'var(--safety-forbidden-bg)' }}>
+                      <span style={{ color: 'var(--text-danger)' }}>
                         {t('planner.needsReviewItemPrefix')}: {meal.reviewReason}
                       </span>
                     )}
@@ -530,7 +564,7 @@ export function PlannerView() {
                   </div>
                 </div>
                 {manualError && (
-                  <p className="m-0 text-xs font-medium" style={{ color: 'var(--safety-forbidden-bg)' }}>
+                  <p className="m-0 text-xs font-medium" style={{ color: 'var(--text-danger)' }} role="alert">
                     {manualError}
                   </p>
                 )}
@@ -570,20 +604,20 @@ export function PlannerView() {
             {retroAudit && (
               <div className="mt-3 space-y-1.5 text-xs">
                 {retroAudit.keyDeficits.length === 0 && retroAudit.overexposedProteins.length === 0 ? (
-                  <p className="m-0" style={{ color: 'var(--aura-phthalo)' }}>
+                  <p className="m-0" style={{ color: 'var(--text-accent)' }} role="status">
                     {t('planner.retroNoDeficits')}
                   </p>
                 ) : (
                   <>
                     {retroAudit.keyDeficits.length > 0 && (
-                      <p className="m-0 font-semibold" style={{ color: 'var(--safety-verify-bg)' }}>
+                      <p className="m-0 font-semibold" style={{ color: 'var(--text-warning)' }} role="status">
                         {t('planner.retroDeficitsDetected', {
                           deficits: retroAudit.keyDeficits.map((d) => d.code).join(', '),
                         })}
                       </p>
                     )}
                     {retroAudit.overexposedProteins.length > 0 && (
-                      <p className="m-0 font-semibold" style={{ color: 'var(--safety-forbidden-bg)' }}>
+                      <p className="m-0 font-semibold" style={{ color: 'var(--text-danger)' }} role="alert">
                         {t('planner.retroOverexposureWarning', {
                           details: retroAudit.overexposedProteins
                             .map((p) => `${p.group} (${p.sharePercent}%)`)
@@ -637,7 +671,7 @@ export function PlannerView() {
                       </span>
                     </div>
                     {item.correctionReason && (
-                      <div className="mt-1 text-xs font-medium" style={{ color: 'var(--aura-phthalo)' }}>
+                      <div className="mt-1 text-xs font-medium" style={{ color: 'var(--text-accent)' }}>
                         {item.correctionReason}
                       </div>
                     )}
@@ -672,7 +706,9 @@ export function PlannerView() {
                 {totalManualCost > 0 && (
                   <div className="flex justify-between border-t pt-2.5 text-sm font-bold" style={{ borderColor: 'var(--border-strong)' }}>
                     <span>{t('planner.totalManualCost')}</span>
-                    <span className="font-display tabular-nums">{totalManualCost} Kč</span>
+                    <span className="font-display tabular-nums">
+                      {totalManualCost} {locale === 'cs' ? 'Kč' : 'CZK'}
+                    </span>
                   </div>
                 )}
               </div>
