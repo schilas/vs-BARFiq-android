@@ -138,6 +138,7 @@ export interface LogFeedingInput {
   householdId: string;
   dogId: string;
   clientOperationId?: string;
+  plannedMealId?: string | null;
   fedAt: string;
   items: FeedingEventItem[];
   notes: string;
@@ -154,7 +155,7 @@ export class BarfiqRepository {
   // We idempotently top up the local offline shelves with breeds, USDA staples, commercial items, and community recipes.
   // Once a database matches our current seed version and has populated shelves, repeat launches skip bulk writes in <5 ms (PERF-5).
   async ensureReferenceDataSeeded(): Promise<void> {
-    const seedVersion = '2026-12-22-v2.2';
+    const seedVersion = '2026-12-23-v2.3';
     const seedKey = `barfiq_seed_ver:${this.db.name}`;
     try {
       if (globalThis.localStorage?.getItem(seedKey) === seedVersion) {
@@ -181,9 +182,10 @@ export class BarfiqRepository {
         this.db.recipeVersions,
       ],
       async () => {
-        const [existingCompKeys, existingRecipeVerKeys] = await Promise.all([
+        const [existingCompKeys, existingRecipeVerKeys, existingSeededCatalog] = await Promise.all([
           this.db.productCompositionVersions.toCollection().primaryKeys(),
           this.db.recipeVersions.toCollection().primaryKeys(),
+          this.db.catalogItems.bulkGet(SEED_CATALOG_ITEMS.map((c) => c.id)),
         ]);
         const compKeySet = new Set(existingCompKeys);
         const recipeVerKeySet = new Set(existingRecipeVerKeys);
@@ -193,10 +195,26 @@ export class BarfiqRepository {
           (v) => !recipeVerKeySet.has(v.id),
         );
 
+        // We promote only the starter catalog shelf to verified while keeping any higher vote count intact and never touching user drafts.
+        const mergedSeedCatalog = SEED_CATALOG_ITEMS.map((seedItem, idx) => {
+          const existing = existingSeededCatalog[idx];
+          if (!existing) {
+            return seedItem;
+          }
+          return {
+            ...seedItem,
+            activeCompositionVersionId: existing.activeCompositionVersionId || seedItem.activeCompositionVersionId,
+            confirmationCount: Math.max(existing.confirmationCount, seedItem.confirmationCount),
+            verificationStatus: 'VERIFIED' as const,
+            verifiedByAdminUserId: existing.verifiedByAdminUserId ?? 'system-seed',
+            mergedIntoCatalogItemId: existing.mergedIntoCatalogItemId,
+          };
+        });
+
         await Promise.all([
           this.db.dogBreeds.bulkPut(DOG_BREEDS),
           this.db.ingredients.bulkPut(SEED_INGREDIENTS),
-          this.db.catalogItems.bulkPut(SEED_CATALOG_ITEMS),
+          this.db.catalogItems.bulkPut(mergedSeedCatalog),
           missingCompVersions.length > 0
             ? this.db.productCompositionVersions.bulkAdd(missingCompVersions)
             : Promise.resolve(),
@@ -1315,13 +1333,22 @@ export class BarfiqRepository {
             syncStatus: 'PENDING_UPLOAD',
           });
 
-          // Automatically settle matching active reservation locks for this dog and stock lot as consumed.
+          // Automatically settle matching active reservation locks for this dog and stock lot as consumed,
+          // prioritizing the exact planned meal when the owner picked a predefined portion from the active plan.
           let gramsToSettle = item.grams;
           const matchingLocks = await this.db.stockReservations
             .where('stockLotId')
             .equals(lot.id)
             .filter((r) => r.status === 'ACTIVE' && r.dogId === input.dogId)
             .toArray();
+          matchingLocks.sort((a, b) => {
+            if (input.plannedMealId) {
+              const aExact = a.plannedMealId === input.plannedMealId ? 0 : 1;
+              const bExact = b.plannedMealId === input.plannedMealId ? 0 : 1;
+              if (aExact !== bExact) return aExact - bExact;
+            }
+            return a.createdAt.localeCompare(b.createdAt);
+          });
           for (const lock of matchingLocks) {
             if (gramsToSettle <= 0) break;
             if (lock.reservedGrams <= gramsToSettle) {

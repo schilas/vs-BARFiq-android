@@ -620,34 +620,36 @@ export function generateWeeklyPlan(params: GenerateWeeklyPlanParams): GeneratedW
             5,
             Math.round(targets.barfBreakdownGrams.plantAndFunctional / plantSlots),
           );
-          if (allowed.has('VEGETABLE')) {
+          if (allowed.has('VEGETABLE') || allowed.has('FRUIT')) {
             totalTargetGrams += plantGrams;
-            pushSafeAll(
-              pickStockItemsForCategory(
-                'VEGETABLE',
-                plantGrams,
-                virtualStockGrams,
-                safeLotsFefo,
-                ctx,
-                monoproteinSource,
-                dayRotationTable,
-                plannedDate,
-              ),
-            );
-          } else if (allowed.has('FRUIT')) {
-            totalTargetGrams += plantGrams;
-            pushSafeAll(
-              pickStockItemsForCategory(
-                'FRUIT',
-                plantGrams,
-                virtualStockGrams,
-                safeLotsFefo,
-                ctx,
-                monoproteinSource,
-                dayRotationTable,
-                plannedDate,
-              ),
-            );
+            const vegPicks = allowed.has('VEGETABLE')
+              ? pickStockItemsForCategory(
+                  'VEGETABLE',
+                  plantGrams,
+                  virtualStockGrams,
+                  safeLotsFefo,
+                  ctx,
+                  monoproteinSource,
+                  dayRotationTable,
+                  plannedDate,
+                )
+              : [];
+            if (vegPicks.length > 0) {
+              pushSafeAll(vegPicks);
+            } else if (allowed.has('FRUIT')) {
+              pushSafeAll(
+                pickStockItemsForCategory(
+                  'FRUIT',
+                  plantGrams,
+                  virtualStockGrams,
+                  safeLotsFefo,
+                  ctx,
+                  monoproteinSource,
+                  dayRotationTable,
+                  plannedDate,
+                ),
+              );
+            }
           }
         }
 

@@ -125,9 +125,12 @@ describe('BARFiq end-to-end Czech UI flows', () => {
     await user.click(shoppingBtn);
     expect((await screen.findAllByText(/Dokoupit:/i, undefined, { timeout: 5000 })).length).toBeGreaterThan(0);
 
-    // 4. DoD #5: Log a real meal in the diary and verify "neznámé" + Layer 2 bioactives + frozen snapshot.
+    // 4. DoD #5: Log a real meal in the diary (form starts hidden until triggered) and verify "neznámé" + Layer 2 bioactives + frozen snapshot.
     await user.click(within(desktopNav).getByRole('button', { name: 'Deník' }));
-    await user.click(screen.getByRole('button', { name: /Zapsat krmení/i }));
+    const openFormBtn = screen.getByRole('button', { name: /Zapsat krmení/i });
+    expect(openFormBtn).toHaveAttribute('aria-expanded', 'false');
+    await user.click(openFormBtn);
+    await user.click(await screen.findByRole('button', { name: /Uložit krmení/i }));
 
     expect(await screen.findByText(/Neměnný snapshot/i, undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByText(/Granulární bilance: Ca:P a Omega-3/i)).toBeInTheDocument();

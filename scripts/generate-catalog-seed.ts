@@ -190,6 +190,8 @@ if (nutrientValueRows.length > 0) {
 
 // 10. Commercial BARF mixes, canned items, dried BARF & side mixes (idempotent upsert by canonical slug)
 lines.push('-- 10. Commercial BARF catalog items & composition versions (idempotent upsert by canonical slug)');
+lines.push('begin;');
+lines.push("select set_config('barfiq.internal_verification', 'on', true);");
 const compByCatalogId = new Map(SEED_COMPOSITION_VERSIONS.map((v) => [v.catalogItemId, v]));
 for (const item of SEED_CATALOG_ITEMS) {
   const comp = compByCatalogId.get(item.id);
@@ -220,7 +222,7 @@ for (const item of SEED_CATALOG_ITEMS) {
   );
   lines.push(`  on conflict (slug) where slug is not null do update set`);
   lines.push(
-    `    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()`,
+    `    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()`,
   );
   lines.push(`  returning id`);
   lines.push(`)`);
@@ -234,6 +236,7 @@ for (const item of SEED_CATALOG_ITEMS) {
     `on conflict (catalog_item_id, version_number) do update set is_composition_complete = excluded.is_composition_complete, lines_json = excluded.lines_json, nutrients_per_100g_json = excluded.nutrients_per_100g_json, functional_tags = excluded.functional_tags;`,
   );
 }
+lines.push('commit;');
 
 const outPath = resolve(process.cwd(), 'supabase/seed.sql');
 writeFileSync(outPath, `${lines.join('\n')}\n`, 'utf8');

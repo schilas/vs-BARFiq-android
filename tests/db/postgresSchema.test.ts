@@ -26,6 +26,10 @@ const securityRlsGovernanceMigrationSql = readFileSync(
   resolve(process.cwd(), 'supabase/migrations/20261222000002_security_rls_and_governance.sql'),
   'utf8',
 );
+const approveSeededCatalogMigrationSql = readFileSync(
+  resolve(process.cwd(), 'supabase/migrations/20261223000001_approve_initial_seeded_catalog.sql'),
+  'utf8',
+);
 const seedSql = readFileSync(resolve(process.cwd(), 'supabase/seed.sql'), 'utf8');
 
 describe('Supabase PostgreSQL 17 schema, triggers, and RLS verification', () => {
@@ -54,6 +58,40 @@ describe('Supabase PostgreSQL 17 schema, triggers, and RLS verification', () => 
     await pg.exec(p1ConsentAndCustomDietMigrationSql);
     await pg.exec(securityRlsGovernanceMigrationSql);
     await pg.exec(seedSql);
+
+    // Simulate legacy pending rows on seeded items plus a user-submitted pending item before running the backfill migration.
+    await pg.exec(`
+      do $$ begin
+        perform set_config('barfiq.internal_verification', 'on', true);
+        update public.ingredients set is_verified_base = false where id = 'ing-beef-chuck';
+        update public.catalog_items set verification_status = 'PENDING_REVIEW', confirmation_count = 0
+          where slug in ('cat-poultry-blend-pending', 'cat-incomplete-derivatives-can');
+        insert into public.catalog_items (slug, brand, name_cs, name_en, item_type, verification_status, confirmation_count)
+          values (null, 'UserBrand', 'Komunitni navrh', 'Community draft', 'BARF_MIX', 'PENDING_REVIEW', 0);
+      end $$;
+    `);
+
+    await pg.exec(approveSeededCatalogMigrationSql);
+    await pg.exec(approveSeededCatalogMigrationSql);
+
+    const approvalCheck = await pg.query<{
+      unverified_seeded_ingredients: string;
+      unverified_seeded_catalog: string;
+      incomplete_still_unverifiable: boolean;
+      user_draft_status: string;
+    }>(`
+      select
+        (select count(*) from public.ingredients where is_verified_base is distinct from true) as unverified_seeded_ingredients,
+        (select count(*) from public.catalog_items where slug is not null and (verification_status <> 'VERIFIED' or confirmation_count < 3)) as unverified_seeded_catalog,
+        (select is_unverifiable from public.catalog_items where slug = 'cat-incomplete-derivatives-can') as incomplete_still_unverifiable,
+        (select verification_status from public.catalog_items where brand = 'UserBrand' and slug is null limit 1) as user_draft_status;
+    `);
+    expect(Number(approvalCheck.rows[0].unverified_seeded_ingredients)).toBe(0);
+    expect(Number(approvalCheck.rows[0].unverified_seeded_catalog)).toBe(0);
+    expect(approvalCheck.rows[0].incomplete_still_unverifiable).toBe(true);
+    expect(approvalCheck.rows[0].user_draft_status).toBe('PENDING_REVIEW');
+
+    await pg.exec(`delete from public.catalog_items where brand = 'UserBrand' and slug is null;`);
 
     // Capture row counts after first seed, then re-run seedSql to prove 100% idempotency (zero duplicates).
     const countsFirst = await pg.query<{

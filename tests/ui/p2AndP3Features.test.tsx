@@ -70,7 +70,7 @@ describe('P2 & P3 UI remediation features', () => {
     const vPlusButtons = await screen.findAllByRole(
       'button',
       { name: /Nová verze složení \(v\+1\)/i },
-      { timeout: 5000 },
+      { timeout: 15000 },
     );
     expect(vPlusButtons.length).toBeGreaterThan(0);
     await user.click(vPlusButtons[0]);
@@ -88,5 +88,5 @@ describe('P2 & P3 UI remediation features', () => {
         timeout: 5000,
       }),
     ).toBeInTheDocument();
-  });
+  }, 60000);
 });

@@ -75,12 +75,13 @@ Every raw ingredient, commercial mix, recipe, or freezer batch displays an autom
 
 ### Recording a Feeding
 
-1. Search and select a freezer stock portion, USDA raw ingredient, commercial product, or recipe.
-2. Enter the actual fed grams, date/time, and optional notes.
-3. If an item carries a `ZAKÁZÁNO` or `NELZE OVĚŘIT` badge, BARFiq blocks submission until you explicitly confirm the manual override checkbox.
-4. Click **Zapsat krmení**.
+1. Click **Zapsat krmení** (**Log feeding**) to open the collapsible entry panel (feeding history and rolling nutrition tables stay visible above/below while collapsed). Press **Zavřít formulář** or `Escape` at any time to close the panel.
+2. Optionally pick a predefined portion from the **Předvyplnit z aktivního jídelníčku** (**Predefined portions from active meal plan**) picker, grouped by meal slot and date, to pre-fill the stock lot, planned grams, and slot context automatically.
+3. Or search and select any freezer stock portion, USDA raw ingredient, commercial product, or recipe manually, and adjust grams, date/time, and notes.
+4. If an item carries a `ZAKÁZÁNO` or `NELZE OVĚŘIT` badge, BARFiq blocks submission until you explicitly confirm the manual override checkbox.
+5. Click **Uložit krmení** (**Save feeding**).
 
-> **Tip:** Logging a freezer stock portion saves an immutable **Neměnný snapshot** and deducts stock using a unique operation key so reconnecting offline never deducts the same meal twice.
+> **Tip:** Logging a planned freezer stock portion saves an immutable **Neměnný snapshot**, deducts stock idempotently, and automatically marks the matching `ACTIVE` reservation lock as `CONSUMED`.
 
 ### Reading Layer 1 Micronutrients, Granular Ca:P & EPA/DHA, and Layer 2 Bioactives
 
@@ -125,11 +126,11 @@ Open **Katalog a účet** (Catalog & Account).
 - By default, **Skrýt nebezpečné recepty pro aktivního psa** is enabled so community recipes violating your active dog's strict allergies, intolerances, veterinary bans, or complete-label rules stay hidden, with a banner showing how many unsafe recipes were filtered out.
 - If you uncheck the filter to inspect restricted recipes, every unsafe recipe remains locked behind a severe warning banner listing the exact violated constraints; the **Uložit do domácnosti** button stays disabled until you explicitly check the per-recipe health risk acknowledgment box.
 
-### Sharing a Household and Connecting Cloud Sync
+### Sharing a Household and Account Maintenance
 
 - **Roles:** `OWNER` (full household administration), `ADMIN` (can invite members and manage data), and `MEMBER` (can log meals, manage dogs, stock, and plans).
 - Create an invite code for a family member or join an existing household with a code.
-- BARFiq runs 100% offline-first using local browser storage, keeping active dogs, current stock, and the last 90 days of synced logs locally. To sync across devices, enter your Supabase Project URL and Publishable Key in the **Propojení Supabase** panel.
+- BARFiq runs 100% offline-first using local browser storage, keeping active dogs, current stock, and the last 90 days of synced logs locally. Cloud sync is managed automatically via application environment configuration (no manual backend settings are exposed in the UI). Use the **Účet, souhlas a údržba** panel to review your consent receipt, prune local cache older than 90 days, or sign out.
 
 ## Troubleshooting
 
@@ -148,3 +149,4 @@ Open **Katalog a účet** (Catalog & Account).
 | 1.2.0 | 2026-12-22 | Vojtech Sildberger | Documented CUSTOM diet style & manual macro/kcal overrides, interactive custom meal slot builder, 21-day rolling nutrition window, and community product composition v+1 / duplicate merge controls |
 | 1.3.0 | 2026-12-22 | Vojtech Sildberger | Documented Wave 1-4 audit UX & accessibility upgrades: auto-synced searchable food pickers, two-step confirmations for destructive/safety actions, removable recipe builder lines, honest password-reset validation, live Sync status notices, and WCAG 2.2 AA Light/Dark contrast & keyboard focus |
 | 1.4.0 | 2026-12-22 | Vojtech Sildberger | Documented strict stock-only meal planning, two-step Delete Day and Delete Plan controls, category-matched in-stock ingredient swap/gram adjustment, and live daily/plan nutrition summaries |
+| 1.5.0 | 2026-12-23 | Vojtech Sildberger | Documented collapsible Diary entry form with active meal-plan portion picker, quick 1x/2x/3x daily portion splitting presets and custom slot validation, all initial seeded foods approved by default, and removal of frontend Supabase config controls |

@@ -108,7 +108,9 @@ insert into public.nutrients (key, nutrient_group, unit, symbol, name_cs, name_e
   ('vit_b12_mcg', 'VITAMIN', 'mcg', 'Vit B12', 'Vitamín B12', 'Vitamin B12'),
   ('vit_c_mg', 'VITAMIN', 'mg', 'Vit C', 'Vitamín C', 'Vitamin C'),
   ('taurine_mg', 'AMINO_ACID', 'mg', 'Taurin', 'Taurin', 'Taurine'),
-  ('omega_3_mg', 'FATTY_ACID', 'mg', 'Omega-3', 'Omega-3 (EPA/DHA)', 'Omega-3 (EPA/DHA)'),
+  ('omega_3_mg', 'FATTY_ACID', 'mg', 'Omega-3', 'Omega-3 celkem', 'Total Omega-3'),
+  ('epa_mg', 'FATTY_ACID', 'mg', 'EPA', 'EPA (eikosapentaenová)', 'EPA (Eicosapentaenoic acid)'),
+  ('dha_mg', 'FATTY_ACID', 'mg', 'DHA', 'DHA (dokosahexaenová)', 'DHA (Docosahexaenoic acid)'),
   ('omega_6_g', 'FATTY_ACID', 'g', 'Omega-6', 'Omega-6 (LA)', 'Omega-6 (LA)')
 on conflict (key) do update set nutrient_group = excluded.nutrient_group, unit = excluded.unit, symbol = excluded.symbol, name_cs = excluded.name_cs, name_en = excluded.name_en;
 
@@ -178,6 +180,10 @@ insert into public.nutrient_reference_rules (nutrient_key, life_stage, per_1000_
   ('taurine_mg', 'PUPPY_GROWING', null, null, null, '2.0.0-fediaf-2024'),
   ('omega_3_mg', 'ADULT', 110, 350, 2800, '2.0.0-fediaf-2024'),
   ('omega_3_mg', 'PUPPY_GROWING', 130, 400, 2800, '2.0.0-fediaf-2024'),
+  ('epa_mg', 'ADULT', 55, 175, 1400, '2.0.0-fediaf-2024'),
+  ('epa_mg', 'PUPPY_GROWING', 60, 180, 1400, '2.0.0-fediaf-2024'),
+  ('dha_mg', 'ADULT', 55, 175, 1400, '2.0.0-fediaf-2024'),
+  ('dha_mg', 'PUPPY_GROWING', 70, 220, 1400, '2.0.0-fediaf-2024'),
   ('omega_6_g', 'ADULT', 2.8, 3.3, 16.3, '2.0.0-fediaf-2024'),
   ('omega_6_g', 'PUPPY_GROWING', 3.3, 3.8, 16.3, '2.0.0-fediaf-2024')
 on conflict (nutrient_key, life_stage, rule_version) do update set per_1000_kcal_min = excluded.per_1000_kcal_min, per_1000_kcal_recommended = excluded.per_1000_kcal_recommended, per_1000_kcal_safe_max = excluded.per_1000_kcal_safe_max;
@@ -614,6 +620,8 @@ insert into public.nutrient_values (ingredient_id, nutrient_key, amount_per_100g
   ('ing-beef-chuck', 'vit_b6_mg', 0.36),
   ('ing-beef-chuck', 'vit_b12_mcg', 2.4),
   ('ing-beef-chuck', 'omega_3_mg', 45),
+  ('ing-beef-chuck', 'epa_mg', 2),
+  ('ing-beef-chuck', 'dha_mg', 1),
   ('ing-beef-chuck', 'omega_6_g', 0.42),
   ('ing-beef-heart', 'energy_kcal', 112),
   ('ing-beef-heart', 'protein_g', 17.7),
@@ -665,6 +673,8 @@ insert into public.nutrient_values (ingredient_id, nutrient_key, amount_per_100g
   ('ing-chicken-breast', 'vit_b6_mg', 0.81),
   ('ing-chicken-breast', 'vit_b12_mcg', 0.21),
   ('ing-chicken-breast', 'omega_3_mg', 35),
+  ('ing-chicken-breast', 'epa_mg', 4),
+  ('ing-chicken-breast', 'dha_mg', 10),
   ('ing-chicken-breast', 'omega_6_g', 0.45),
   ('ing-turkey-thigh', 'energy_kcal', 144),
   ('ing-turkey-thigh', 'protein_g', 19.5),
@@ -692,6 +702,8 @@ insert into public.nutrient_values (ingredient_id, nutrient_key, amount_per_100g
   ('ing-turkey-thigh', 'vit_b6_mg', 0.46),
   ('ing-turkey-thigh', 'vit_b12_mcg', 1.4),
   ('ing-turkey-thigh', 'omega_3_mg', 90),
+  ('ing-turkey-thigh', 'epa_mg', 5),
+  ('ing-turkey-thigh', 'dha_mg', 15),
   ('ing-turkey-thigh', 'omega_6_g', 1.4),
   ('ing-duck-breast', 'energy_kcal', 135),
   ('ing-duck-breast', 'protein_g', 18.3),
@@ -718,6 +730,8 @@ insert into public.nutrient_values (ingredient_id, nutrient_key, amount_per_100g
   ('ing-duck-breast', 'vit_b6_mg', 0.34),
   ('ing-duck-breast', 'vit_b12_mcg', 0.4),
   ('ing-duck-breast', 'omega_3_mg', 110),
+  ('ing-duck-breast', 'epa_mg', 10),
+  ('ing-duck-breast', 'dha_mg', 15),
   ('ing-duck-breast', 'omega_6_g', 0.75),
   ('ing-lamb-shoulder', 'energy_kcal', 190),
   ('ing-lamb-shoulder', 'protein_g', 17.5),
@@ -745,6 +759,8 @@ insert into public.nutrient_values (ingredient_id, nutrient_key, amount_per_100g
   ('ing-lamb-shoulder', 'vit_b6_mg', 0.16),
   ('ing-lamb-shoulder', 'vit_b12_mcg', 2.6),
   ('ing-lamb-shoulder', 'omega_3_mg', 160),
+  ('ing-lamb-shoulder', 'epa_mg', 18),
+  ('ing-lamb-shoulder', 'dha_mg', 12),
   ('ing-lamb-shoulder', 'omega_6_g', 0.8),
   ('ing-pork-loin', 'energy_kcal', 143),
   ('ing-pork-loin', 'protein_g', 21.4),
@@ -772,6 +788,8 @@ insert into public.nutrient_values (ingredient_id, nutrient_key, amount_per_100g
   ('ing-pork-loin', 'vit_b6_mg', 0.56),
   ('ing-pork-loin', 'vit_b12_mcg', 0.65),
   ('ing-pork-loin', 'omega_3_mg', 40),
+  ('ing-pork-loin', 'epa_mg', 2),
+  ('ing-pork-loin', 'dha_mg', 5),
   ('ing-pork-loin', 'omega_6_g', 0.62),
   ('ing-venison-muscle', 'energy_kcal', 120),
   ('ing-venison-muscle', 'protein_g', 22.9),
@@ -997,6 +1015,8 @@ insert into public.nutrient_values (ingredient_id, nutrient_key, amount_per_100g
   ('ing-beef-liver', 'vit_b6_mg', 1.08),
   ('ing-beef-liver', 'vit_b12_mcg', 59.3),
   ('ing-beef-liver', 'omega_3_mg', 110),
+  ('ing-beef-liver', 'epa_mg', 12),
+  ('ing-beef-liver', 'dha_mg', 24),
   ('ing-beef-liver', 'omega_6_g', 0.45),
   ('ing-chicken-liver', 'energy_kcal', 119),
   ('ing-chicken-liver', 'protein_g', 16.9),
@@ -1024,6 +1044,8 @@ insert into public.nutrient_values (ingredient_id, nutrient_key, amount_per_100g
   ('ing-chicken-liver', 'vit_b6_mg', 0.85),
   ('ing-chicken-liver', 'vit_b12_mcg', 16.58),
   ('ing-chicken-liver', 'omega_3_mg', 100),
+  ('ing-chicken-liver', 'epa_mg', 15),
+  ('ing-chicken-liver', 'dha_mg', 38),
   ('ing-chicken-liver', 'omega_6_g', 0.78),
   ('ing-lamb-liver', 'energy_kcal', 139),
   ('ing-lamb-liver', 'protein_g', 20.4),
@@ -1154,6 +1176,8 @@ insert into public.nutrient_values (ingredient_id, nutrient_key, amount_per_100g
   ('ing-atlantic-salmon', 'vit_b6_mg', 0.64),
   ('ing-atlantic-salmon', 'vit_b12_mcg', 3.23),
   ('ing-atlantic-salmon', 'omega_3_mg', 2260),
+  ('ing-atlantic-salmon', 'epa_mg', 862),
+  ('ing-atlantic-salmon', 'dha_mg', 1104),
   ('ing-atlantic-salmon', 'omega_6_g', 1.4),
   ('ing-sardines-whole', 'energy_kcal', 185),
   ('ing-sardines-whole', 'protein_g', 20.9),
@@ -1181,6 +1205,8 @@ insert into public.nutrient_values (ingredient_id, nutrient_key, amount_per_100g
   ('ing-sardines-whole', 'vit_b6_mg', 0.17),
   ('ing-sardines-whole', 'vit_b12_mcg', 8.94),
   ('ing-sardines-whole', 'omega_3_mg', 1480),
+  ('ing-sardines-whole', 'epa_mg', 473),
+  ('ing-sardines-whole', 'dha_mg', 509),
   ('ing-sardines-whole', 'omega_6_g', 0.4),
   ('ing-mackerel', 'energy_kcal', 205),
   ('ing-mackerel', 'protein_g', 18.6),
@@ -1208,6 +1234,8 @@ insert into public.nutrient_values (ingredient_id, nutrient_key, amount_per_100g
   ('ing-mackerel', 'vit_b6_mg', 0.4),
   ('ing-mackerel', 'vit_b12_mcg', 8.71),
   ('ing-mackerel', 'omega_3_mg', 2580),
+  ('ing-mackerel', 'epa_mg', 898),
+  ('ing-mackerel', 'dha_mg', 1401),
   ('ing-mackerel', 'omega_6_g', 0.22),
   ('ing-green-lipped-mussel', 'energy_kcal', 86),
   ('ing-green-lipped-mussel', 'protein_g', 11.9),
@@ -1235,6 +1263,8 @@ insert into public.nutrient_values (ingredient_id, nutrient_key, amount_per_100g
   ('ing-green-lipped-mussel', 'vit_b6_mg', 0.05),
   ('ing-green-lipped-mussel', 'vit_b12_mcg', 12),
   ('ing-green-lipped-mussel', 'omega_3_mg', 780),
+  ('ing-green-lipped-mussel', 'epa_mg', 440),
+  ('ing-green-lipped-mussel', 'dha_mg', 290),
   ('ing-green-lipped-mussel', 'omega_6_g', 0.06),
   ('ing-blueberries', 'energy_kcal', 57),
   ('ing-blueberries', 'protein_g', 0.74),
@@ -1505,6 +1535,8 @@ insert into public.nutrient_values (ingredient_id, nutrient_key, amount_per_100g
   ('ing-egg-whole', 'vit_b6_mg', 0.17),
   ('ing-egg-whole', 'vit_b12_mcg', 0.89),
   ('ing-egg-whole', 'omega_3_mg', 74),
+  ('ing-egg-whole', 'epa_mg', 0),
+  ('ing-egg-whole', 'dha_mg', 58),
   ('ing-egg-whole', 'omega_6_g', 1.19),
   ('ing-salmon-oil', 'energy_kcal', 902),
   ('ing-salmon-oil', 'protein_g', 0),
@@ -1532,6 +1564,8 @@ insert into public.nutrient_values (ingredient_id, nutrient_key, amount_per_100g
   ('ing-salmon-oil', 'vit_b6_mg', 0),
   ('ing-salmon-oil', 'vit_b12_mcg', 0),
   ('ing-salmon-oil', 'omega_3_mg', 31200),
+  ('ing-salmon-oil', 'epa_mg', 13023),
+  ('ing-salmon-oil', 'dha_mg', 18232),
   ('ing-salmon-oil', 'omega_6_g', 1.5),
   ('ing-kelp-powder', 'energy_kcal', 43),
   ('ing-kelp-powder', 'protein_g', 5.5),
@@ -2066,6 +2100,8 @@ insert into public.nutrient_values (ingredient_id, nutrient_key, amount_per_100g
   ('ing-cod-fillet', 'vit_c_mg', 1),
   ('ing-cod-fillet', 'taurine_mg', 108),
   ('ing-cod-fillet', 'omega_3_mg', 195),
+  ('ing-cod-fillet', 'epa_mg', 64),
+  ('ing-cod-fillet', 'dha_mg', 120),
   ('ing-cod-fillet', 'omega_6_g', 0.01),
   ('ing-trout-whole', 'energy_kcal', 141),
   ('ing-trout-whole', 'protein_g', 19.9),
@@ -2097,6 +2133,8 @@ insert into public.nutrient_values (ingredient_id, nutrient_key, amount_per_100g
   ('ing-trout-whole', 'vit_b12_mcg', 4.5),
   ('ing-trout-whole', 'vit_c_mg', 2.9),
   ('ing-trout-whole', 'omega_3_mg', 935),
+  ('ing-trout-whole', 'epa_mg', 259),
+  ('ing-trout-whole', 'dha_mg', 668),
   ('ing-trout-whole', 'omega_6_g', 0.61),
   ('ing-goat-milk', 'energy_kcal', 69),
   ('ing-goat-milk', 'protein_g', 3.56),
@@ -2221,6 +2259,8 @@ insert into public.nutrient_values (ingredient_id, nutrient_key, amount_per_100g
   ('ing-flaxseed', 'vit_b12_mcg', 0),
   ('ing-flaxseed', 'vit_c_mg', 0.6),
   ('ing-flaxseed', 'omega_3_mg', 22813),
+  ('ing-flaxseed', 'epa_mg', 0),
+  ('ing-flaxseed', 'dha_mg', 0),
   ('ing-flaxseed', 'omega_6_g', 5.91),
   ('ing-fennel', 'energy_kcal', 31),
   ('ing-fennel', 'protein_g', 1.24),
@@ -2373,6 +2413,8 @@ insert into public.nutrient_values (ingredient_id, nutrient_key, amount_per_100g
   ('ing-cod-liver-oil', 'vit_b12_mcg', 0),
   ('ing-cod-liver-oil', 'vit_c_mg', 0),
   ('ing-cod-liver-oil', 'omega_3_mg', 19736),
+  ('ing-cod-liver-oil', 'epa_mg', 6898),
+  ('ing-cod-liver-oil', 'dha_mg', 10968),
   ('ing-cod-liver-oil', 'omega_6_g', 0.94),
   ('ing-spirulina', 'energy_kcal', 290),
   ('ing-spirulina', 'protein_g', 57.5),
@@ -2408,11 +2450,13 @@ insert into public.nutrient_values (ingredient_id, nutrient_key, amount_per_100g
 on conflict (ingredient_id, nutrient_key) do update set amount_per_100g = excluded.amount_per_100g;
 
 -- 10. Commercial BARF catalog items & composition versions (idempotent upsert by canonical slug)
+begin;
+select set_config('barfiq.internal_verification', 'on', true);
 with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-beef-complete-mix', 'Vetamix', 'Hovězí komplet BARF (svalovina, dršťky, játra)', 'Beef Complete BARF Mix (muscle, tripe, liver)', '', '', 'BARF_MIX', 'VERIFIED', false, array['BEEF']::text[], 'BARFiq Seed', 4, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2420,9 +2464,9 @@ select id, 1, true, '[{"id":"cl-1","ingredientId":"ing-beef-chuck","rawLabelText
 on conflict (catalog_item_id, version_number) do update set is_composition_complete = excluded.is_composition_complete, lines_json = excluded.lines_json, nutrients_per_100g_json = excluded.nutrients_per_100g_json, functional_tags = excluded.functional_tags;
 with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
-  values ('cat-poultry-blend-pending', 'Falco', 'Drůbeží BARF směs (kuřecí krky a prsa)', 'Poultry BARF Blend (chicken necks & breast)', '', '', 'BARF_MIX', 'PENDING_REVIEW', false, array['POULTRY', 'CHICKEN']::text[], 'BARFiq Seed', 1, null)
+  values ('cat-poultry-blend-pending', 'Falco', 'Drůbeží BARF směs (kuřecí krky a prsa)', 'Poultry BARF Blend (chicken necks & breast)', '', '', 'BARF_MIX', 'VERIFIED', false, array['POULTRY', 'CHICKEN']::text[], 'BARFiq Seed', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2430,9 +2474,9 @@ select id, 1, true, '[{"id":"cl-4","ingredientId":"ing-chicken-breast","rawLabel
 on conflict (catalog_item_id, version_number) do update set is_composition_complete = excluded.is_composition_complete, lines_json = excluded.lines_json, nutrients_per_100g_json = excluded.nutrients_per_100g_json, functional_tags = excluded.functional_tags;
 with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
-  values ('cat-incomplete-derivatives-can', 'GenericPet', 'Konzerva Masová směs (živočišné deriváty - neúplné složení)', 'Canned Meat Mix (animal derivatives - incomplete label)', '', '', 'CANNED', 'PENDING_REVIEW', true, array['BEEF']::text[], 'BARFiq Seed', 0, null)
+  values ('cat-incomplete-derivatives-can', 'GenericPet', 'Konzerva Masová směs (živočišné deriváty - neúplné složení)', 'Canned Meat Mix (animal derivatives - incomplete label)', '', '', 'CANNED', 'VERIFIED', true, array['BEEF']::text[], 'BARFiq Seed', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2442,7 +2486,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-hovezi-libove-mlete-s-chrupavkou', 'Papa Don / RAK-Brno', 'Hovězí libové mleté s chrupavkou', 'Lean Ground Beef with Cartilage & Organs', 'Mleté hovězí s chrupavkou a vnitřnostmi (5 % kostí). Poměr masa a vnitřností není přesně uveden.', 'Ground beef with cartilage and organs (5% bone); exact meat/organ ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2452,7 +2496,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-hovezi-svalovina-hrubomleta-chrupavky', 'Papa Don / RAK-Brno', 'Hovězí svalovina hrubomletá s chrupavkami', 'Coarse Ground Beef Muscle with Cartilage', '100 % hovězí svalovina s chrupavkami bez přesného poměru chrupavek.', '100% beef muscle with cartilage; exact cartilage percentage unspecified.', 'BARF_MIX', 'VERIFIED', true, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2462,7 +2506,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-hovezi-s-droby-special', 'Papa Don / RAK-Brno', 'Hovězí s droby speciál', 'Beef Meat & Offal Special (45/55)', 'Hovězí maso (ořez, chrupavky) 45 %, hovězí droby 55 %.', 'Beef meat and cartilage 45%, beef offal 55%.', 'BARF_MIX', 'VERIFIED', false, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2472,7 +2516,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-hovezi-mlete-s-droby', 'Papa Don / RAK-Brno', 'Hovězí mleté s droby', 'Ground Beef with Offal', 'Mleté hovězí maso s droby bez uvedeného přesného poměru.', 'Ground beef meat with offal; exact ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2482,7 +2526,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-hovezi-s-droby-a-chrupavkou-mix', 'Papa Don / RAK-Brno', 'Hovězí s droby a chrupavkou MIX', 'Frozen Beef, Offal & Cartilage Mix', 'Mražená směs hovězího masa, drobů a chrupavek bez uvedeného poměru.', 'Frozen mix of beef meat, offal, and cartilage; exact ratios unspecified.', 'BARF_MIX', 'VERIFIED', true, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2492,7 +2536,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-hovezi-maso-s-nepranymi-drstkami', 'Papa Don / RAK-Brno', 'Hovězí maso s nepranými dršťkami', 'Beef Meat with Green Tripe Mix', 'Mražená směs hovězího masa a nepraných drštěk bez uvedeného poměru.', 'Frozen mix of beef meat and green beef tripe; exact ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2502,7 +2546,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-hovezi-mlete-s-mrkvi', 'Papa Don / RAK-Brno', 'Hovězí mleté s mrkví', 'Ground Beef with Carrots', 'Mleté hovězí maso s mrkví bez uvedeného poměru.', 'Ground beef with carrots; exact percentage unspecified.', 'BARF_MIX', 'VERIFIED', true, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2512,7 +2556,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-hovezi-a-veprova-svalovina-krajena', 'Papa Don / RAK-Brno', 'Hovězí a vepřová svalovina krájená', 'Sliced Beef & Pork Muscle Mix', 'Krájená směs hovězí a vepřové svaloviny bez uvedeného poměru.', 'Sliced mix of beef and pork muscle meat; exact ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['BEEF', 'PORK']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2522,7 +2566,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-veprova-svalovina-s-chrupavkou', 'Papa Don / RAK-Brno', 'Vepřová svalovina s chrupavkou (70/30)', 'Ground Pork Muscle with Cartilage (70/30)', 'Mletá vepřová svalovina (70 %) a vepřová chrupavka (30 %).', 'Ground pork muscle (70%) and pork cartilage (30%).', 'BARF_MIX', 'VERIFIED', false, array['PORK']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2532,7 +2576,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-seleci-sekane', 'Papa Don / RAK-Brno', 'Selečí sekané s kůží', 'Chopped Piglet Muscle with Skin', 'Selečí sekaná svalovina s kůží, bez kosti, max. 15 % tuku.', 'Chopped boneless piglet muscle with skin, max 15% fat.', 'BARF_MIX', 'VERIFIED', true, array['PORK']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2542,7 +2586,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-kure-cele-mlete', 'Papa Don / RAK-Brno', 'Kuře celé mleté (s kostmi)', 'Whole Ground Chicken (with bones, no offal)', 'Mleté celé kuře včetně kostí, bez drobů (přesný podíl kostí neuveden).', 'Whole ground chicken including bones, without offal; exact bone ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['POULTRY', 'CHICKEN']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2552,7 +2596,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-kure-cele-sekane-kusove', 'Papa Don / RAK-Brno', 'Kuře celé sekané kusové', 'Whole Chopped Chicken (chunky, no offal)', 'Sekané celé kuře bez drobů včetně kostí.', 'Chopped whole chicken with bones, without offal.', 'BARF_MIX', 'VERIFIED', true, array['POULTRY', 'CHICKEN']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2562,7 +2606,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-drubez-s-hovezim', 'Papa Don / RAK-Brno', 'Drůbež s hovězím', 'Poultry & Beef Frozen Mix', 'Mražená směs drůbežího a hovězího masa bez uvedeného poměru.', 'Frozen mix of poultry and beef meat; exact ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['POULTRY', 'CHICKEN', 'BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2572,7 +2616,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-kachna-cela-mleta', 'Papa Don / RAK-Brno', 'Kachna celá mletá (80/20)', 'Whole Ground Duck with Necks (80/20)', 'Kachna včetně kostí 80 %, kachní krky 20 %.', 'Whole duck with bones 80%, duck necks 20%.', 'BARF_MIX', 'VERIFIED', false, array['POULTRY', 'DUCK']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2582,7 +2626,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-kachna-cela-mleta-bez-vnitrnosti', 'Papa Don / RAK-Brno', 'Kachna celá mletá bez vnitřností', 'Whole Ground Duck without Offal', 'Mletá celá kachna bez vnitřností, včetně kostí (přesný podíl kostí neuveden).', 'Ground whole duck with bones and no offal; exact bone percentage unspecified.', 'BARF_MIX', 'VERIFIED', true, array['POULTRY', 'DUCK']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2592,7 +2636,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-kruti-orez-s-chrupavkou', 'Papa Don / RAK-Brno', 'Krůtí ořez s chrupavkou kusový', 'Chunky Turkey Trim with Cartilage', 'Krůtí svalovina a krůtí chrupavky, kusové maso.', 'Chunky turkey muscle trim with cartilage; exact ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['POULTRY', 'TURKEY']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2602,7 +2646,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-kruti-svalovina-mleta', 'Papa Don / RAK-Brno', 'Krůtí svalovina mletá s chrupavkami', 'Ground Turkey Muscle with Cartilage', 'Mletá krůtí svalovina s chrupavkami bez uvedeného poměru.', 'Ground turkey muscle with cartilage; exact ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['POULTRY', 'TURKEY']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2612,7 +2656,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-kruti-maso-s-kostmi', 'Papa Don / RAK-Brno', 'Krůtí maso včetně kostí', 'Turkey Meat with Bones (no offal)', 'Krůta včetně kostí, bez drobů (poměr kostí neuveden).', 'Whole turkey including bones, without offal; exact bone ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['POULTRY', 'TURKEY']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2622,7 +2666,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-zverina-mix-s-vnitrnostmi', 'Papa Don / RAK-Brno', 'Zvěřina mix s hovězími vnitřnostmi', 'Venison Mix with Beef Offal', 'Mletá směs zvěřiny s hovězími vnitřnostmi bez uvedeného poměru.', 'Ground venison mixed with beef offal; exact ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['VENISON', 'BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2632,7 +2676,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-zverina-orez-jemne-krajeny', 'Papa Don / RAK-Brno', 'Zvěřina ořez jemně krájený (se šlachami)', 'Finely Chopped Venison Trim with Tendons & Cartilage', 'Svalovina ze zvěřiny vysoké, šlachy a chrupavky.', 'Game muscle trim with tendons and cartilage; exact ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['VENISON']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2642,7 +2686,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-kralik-zeleny-s-kostmi-zaludky', 'Papa Don / RAK-Brno', 'Králík zelený s kostmi a natrávenými žaludky', 'Green Ground Rabbit with Bones & Stomach Contents', 'Králík mletý s chrupavkami, kostmi a žaludky včetně natráveniny.', 'Ground rabbit with cartilage, bones, and green stomachs; exact ratios unspecified.', 'BARF_MIX', 'VERIFIED', true, array['RABBIT']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2652,7 +2696,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-kralik-mlet-s-kostmi', 'Papa Don / RAK-Brno', 'Králík mletý s kostmi', 'Ground Rabbit with Bones & Cartilage', 'Králičí maso včetně chrupavek a kostí.', 'Ground rabbit meat with cartilage and bones; exact bone ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['RABBIT']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2662,7 +2706,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-kralik-s-kurecim-mlet', 'Papa Don / RAK-Brno', 'Králík s kuřecím masem mletý', 'Ground Rabbit & Chicken Mix', 'Mletá směs králičího a kuřecího masa bez uvedeného poměru.', 'Ground mix of rabbit and chicken meat; exact ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['RABBIT', 'POULTRY', 'CHICKEN']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2672,7 +2716,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-kralici-maso-chrupavky-paex', 'Paex', 'Králičí maso a chrupavky (Paex)', 'Rabbit Meat & Cartilage (Paex)', 'Mražené králičí maso s chrupavkami.', 'Frozen rabbit meat with cartilage; exact ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['RABBIT']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2682,7 +2726,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-jehne-cele-mlete', 'Papa Don / RAK-Brno', 'Jehně celé mleté (s kostmi)', 'Whole Ground Lamb with Bones', 'Jehněčí ořez svaloviny s podílem kostí.', 'Ground lamb muscle trim with bones; exact bone ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['LAMB']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2692,7 +2736,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-jehne-s-hovezim-a-kurecim', 'Papa Don / RAK-Brno', 'Jehně s hovězím a kuřecím', 'Ground Lamb, Beef & Chicken Mix', 'Mletá směs jehněte s hovězím a kuřecím masem.', 'Ground mix of lamb, beef, and chicken meat; exact ratios unspecified.', 'BARF_MIX', 'VERIFIED', true, array['LAMB', 'BEEF', 'POULTRY', 'CHICKEN']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2702,7 +2746,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-jehneci-drstky-chrupavky-paex', 'Paex', 'Jehněčí maso, dršťky a chrupavky (Paex)', 'Lamb Meat, Green Tripe & Cartilage (Paex)', 'Mražená směs jehněčího masa, drštěk a chrupavek.', 'Frozen mix of lamb meat, tripe, and cartilage; exact ratios unspecified.', 'BARF_MIX', 'VERIFIED', true, array['LAMB']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2712,7 +2756,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-masova-smes-hovezi-veprove-drubezi', 'Papa Don / RAK-Brno', 'Masová směs (hovězí + vepřové + drůbeží)', 'Triple Meat Mix (Beef, Pork & Poultry)', 'Mražená směs hovězího, vepřového a drůbežího masa bez uvedeného poměru.', 'Frozen mix of beef, pork, and poultry meat; exact ratios unspecified.', 'BARF_MIX', 'VERIFIED', true, array['BEEF', 'PORK', 'POULTRY', 'CHICKEN']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2722,7 +2766,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-droby-a-orez-nahrubo-salam', 'Papa Don / RAK-Brno', 'Droby a ořez nahrubo salám', 'Coarse Beef Trim & Offal Roll', 'Mletá směs z drobů a hovězího ořezu s přirozeným podílem sodíku a hořčíku.', 'Coarse ground roll of offal and beef trim; offal species and ratios unspecified.', 'BARF_MIX', 'VERIFIED', true, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2732,7 +2776,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-droby-a-orez-special', 'Papa Don / RAK-Brno', 'Droby a ořez Speciál (druh masa nespecifikován)', 'Offal & Trim Special (Unspecified Species)', 'Směs drobů a ořezu (druh masa ve zdroji nespecifikován) - nelze ověřit alergeny.', 'Mix of offal and meat trim with unspecified animal species - unverifiable.', 'BARF_MIX', 'VERIFIED', true, '{}'::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2742,7 +2786,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-losos-cely-mlet', 'Papa Don / RAK-Brno', 'Losos celý mletý (včetně kostí)', 'Whole Ground Salmon (with bones)', 'Mletý losos včetně kostí (přesný podíl kostí neuveden).', 'Whole ground salmon including bones; exact bone percentage unspecified.', 'BARF_MIX', 'VERIFIED', true, array['FISH']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2752,7 +2796,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-losos-orez-s-kostmi', 'Papa Don / RAK-Brno', 'Losos ořez s kostmi', 'Salmon Trim Pieces with Bones', 'Kousky lososového masa včetně kostí, bez hlav a ploutví.', 'Salmon trim chunks with bones, without heads and fins.', 'BARF_MIX', 'VERIFIED', true, array['FISH']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2762,7 +2806,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-losos-s-kurecim', 'Papa Don / RAK-Brno', 'Losos s kuřecím mletý', 'Ground Salmon & Chicken Mix', 'Mletá směs lososa a kuřecího masa bez uvedeného poměru.', 'Ground mix of salmon and chicken meat; exact ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['FISH', 'POULTRY', 'CHICKEN']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2772,7 +2816,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-kralici-srdce-a-plice', 'Papa Don / RAK-Brno', 'Králičí srdce a plíce kusové', 'Chunky Rabbit Heart & Lung Mix', 'Kusová směs králičího srdce a plic bez přesného poměru.', 'Chunky mix of rabbit heart and lung; exact ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['RABBIT']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2782,7 +2826,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-hotovka-zverinovy-mix', 'B.A.R.F. Hotovka', 'B.A.R.F. Hotovka - Zvěřinový mix', 'B.A.R.F. Ready Meal - Venison Mix', 'Hotová mražená směs (zvěřinový ořez 60 %, kachní skelety 20 %, hovězí játra 10 %, zelenina 10 %). Druh zeleniny nespecifikován.', 'Frozen mix: venison 60%, duck frames 20%, beef liver 10%, unspecified vegetables 10%.', 'BARF_MIX', 'VERIFIED', true, array['VENISON', 'POULTRY', 'DUCK', 'BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2792,7 +2836,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-hotovka-hovezi-se-zeleninou', 'B.A.R.F. Hotovka', 'B.A.R.F. Hotovka - Hovězí se zeleninou', 'B.A.R.F. Ready Meal - Beef & Vegetables', 'Hotová mražená BARF směs hovězího masa a zeleniny (bez přesných poměrů).', 'Frozen BARF mix of beef meat and vegetables; exact ratios and vegetable types unspecified.', 'BARF_MIX', 'VERIFIED', true, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2802,7 +2846,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-hotovka-kachna-s-drstkou', 'B.A.R.F. Hotovka', 'B.A.R.F. Hotovka - Kachna s dršťkou', 'B.A.R.F. Ready Meal - Duck & Tripe', 'Hotová mražená BARF směs kachního masa a drštěk (druh drštěk a poměr neuvedeny).', 'Frozen BARF mix of duck meat and tripe; tripe species and ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['POULTRY', 'DUCK', 'BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2812,7 +2856,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-hotovka-vepr-a-kure', 'B.A.R.F. Hotovka', 'B.A.R.F. Hotovka - Vepř a kuře', 'B.A.R.F. Ready Meal - Pork & Chicken', 'Hotová mražená BARF směs vepřového a kuřecího masa bez uvedeného poměru.', 'Frozen BARF mix of pork and chicken meat; exact ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['PORK', 'POULTRY', 'CHICKEN']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2822,7 +2866,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-hotovka-kralik-s-ryzi-a-zeleninou', 'B.A.R.F. Hotovka', 'B.A.R.F. Hotovka - Králík s rýží a zeleninou', 'B.A.R.F. Ready Meal - Rabbit, Rice & Vegetables', 'Hotová mražená BARF směs králičího masa, rýže a zeleniny.', 'Frozen BARF mix of rabbit meat, rice, and vegetables; exact ratios unspecified.', 'BARF_MIX', 'VERIFIED', true, array['RABBIT', 'GRAINS']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2832,7 +2876,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-paex-hovezi-power-mix', 'Paex', 'Hovězí komplet Power Mix (Paex)', 'Beef Complete Power Mix (Paex)', 'Mražený hovězí masový komplet bez rozpisu přesných poměrů surovin.', 'Frozen complete beef meat mix; exact component percentages unspecified.', 'BARF_MIX', 'VERIFIED', true, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2842,7 +2886,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-paex-kuh-komplet', 'Paex', 'Hovězí komplet KUH KOMPLET (Paex)', 'Beef Complete KUH KOMPLET (Paex)', 'Mražený hovězí masový komplet bez rozpisu přesných poměrů surovin.', 'Frozen complete beef mix KUH KOMPLET; exact percentages unspecified.', 'BARF_MIX', 'VERIFIED', true, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2852,7 +2896,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-paex-schundefleisch', 'Paex', 'Hovězí maso a chrupavky SCHUNDEFLEISCH (Paex)', 'Beef Meat & Cartilage SCHUNDEFLEISCH (Paex)', 'Mražené hovězí maso s chrupavkami bez uvedeného poměru.', 'Frozen beef meat with cartilage; exact ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2862,7 +2906,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-paex-wellness-mix', 'Paex', 'Hovězí maso s bylinkami, ovocem a zeleninou WELLNESS MIX (Paex)', 'Beef with Herbs, Fruit & Veg WELLNESS MIX (Paex)', 'Kompletní mražená směs hovězího masa s bylinkami, ovocem a zeleninou bez přesného rozpisu.', 'Frozen beef mix with unspecified herbs, fruit, and vegetables.', 'BARF_MIX', 'VERIFIED', true, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2872,7 +2916,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-paex-rinder-kurbis-menu', 'Paex', 'Hovězí maso s dýní RINDER KÜRBIS MENU (Paex)', 'Beef with Pumpkin RINDER KÜRBIS MENU (Paex)', 'Mražená směs hovězího masa s dýní bez uvedeného poměru.', 'Frozen beef and pumpkin mix; exact ratio unspecified.', 'BARF_MIX', 'VERIFIED', true, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2882,7 +2926,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-paex-fitness', 'Paex', 'Hovězí maso, dršťky a zelenina FITNESS (Paex)', 'Beef, Green Tripe & Veg FITNESS (Paex)', 'Mražená směs hovězího masa, drštěk a zeleniny bez přesného rozpisu.', 'Frozen mix of beef, tripe, and unspecified vegetables.', 'BARF_MIX', 'VERIFIED', true, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2892,7 +2936,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-paex-fertig-barf', 'Paex', 'Kompletní směs FERTIG BARF (Paex)', 'Complete Ready Mix FERTIG BARF (Paex)', 'Kompletní hotová BARF směs bez specifikovaného druhu masa a poměrů.', 'Complete ready BARF mix with unspecified meat species and ratios.', 'BARF_MIX', 'VERIFIED', true, '{}'::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2902,7 +2946,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-paex-natur-mix', 'Paex', 'Přírodní komplet NATUR MIX (Paex)', 'Natural Complete NATUR MIX (Paex)', 'Přírodní masový komplet bez specifikovaného druhu masa a poměrů.', 'Natural meat complete mix with unspecified species and ratios.', 'BARF_MIX', 'VERIFIED', true, '{}'::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2912,7 +2956,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-paex-junior-mix', 'Paex', 'Štěněcí mix JUNIOR MIX (Paex)', 'Puppy Complete JUNIOR MIX (Paex)', 'Kompletní mražená směs pro štěňata bez specifikovaného druhu masa a poměrů.', 'Complete frozen puppy mix with unspecified species and ratios.', 'BARF_MIX', 'VERIFIED', true, '{}'::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2922,7 +2966,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-konzerva-hovezi-100', 'Papa Don / RAK-Brno', 'Konzerva Hovězí 100% maso', 'Canned 100% Beef Meat & Offal', 'Mletá 100% masová konzerva (hovězí maso s droby, poměr neuveden).', '100% canned ground beef meat with offal; exact ratio unspecified.', 'CANNED', 'VERIFIED', true, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2932,7 +2976,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-konzerva-drubezi-100', 'Papa Don / RAK-Brno', 'Konzerva Drůbeží 100% maso (s hovězím)', 'Canned 100% Poultry & Beef Meat', 'Mletá 100% masová konzerva (drůbeží a hovězí maso s droby).', '100% canned poultry and beef meat with offal; exact ratios unspecified.', 'CANNED', 'VERIFIED', true, array['POULTRY', 'CHICKEN', 'BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2942,7 +2986,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-konzerva-losos-100', 'Papa Don / RAK-Brno', 'Konzerva Losos 100% maso (s hovězím)', 'Canned 100% Salmon & Beef Meat', 'Mletá 100% masová konzerva (losos a hovězí maso s droby).', '100% canned salmon and beef meat with offal; exact ratios unspecified.', 'CANNED', 'VERIFIED', true, array['FISH', 'BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2952,7 +2996,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-konzerva-zverina-100', 'Papa Don / RAK-Brno', 'Konzerva Zvěřina 100% maso', 'Canned 100% Venison Chunks', '100 % kousky zvěřiny v konzervě (přesný podíl svaloviny/šlach neuveden).', '100% venison meat chunks in can.', 'CANNED', 'VERIFIED', true, array['VENISON']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2962,7 +3006,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-konzerva-hovezi-s-drstkami', 'Papa Don / RAK-Brno', 'Konzerva Hovězí s dršťkami (70/30)', 'Canned Beef with Green Tripe (70/30)', 'Konzerva se 70 % hovězího masa a 30 % ručně vkládaných kusů drštěk.', 'Canned 70% beef meat and 30% hand-packed beef tripe.', 'CANNED', 'VERIFIED', false, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2972,7 +3016,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-konzerva-hovezi-s-jatry', 'Papa Don / RAK-Brno', 'Konzerva Hovězí s játry (70/30)', 'Canned Beef with Liver (70/30)', 'Konzerva se 70 % hovězího masa a 30 % ručně vkládaných kusů jater.', 'Canned 70% beef meat and 30% hand-packed beef liver.', 'CANNED', 'VERIFIED', false, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2982,7 +3026,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-zverina-complete-barf-suseny', 'Papa Don', 'Zvěřina Complete BARF (sušený)', 'Venison Complete Dried BARF', 'Sušené kompletní BARF krmivo (svalovina, kosti, vnitřnosti, příloha - přesné poměry a příloha neuvedeny).', 'Dried complete venison BARF; exact ratios and side ingredients unspecified.', 'DRIED_BARF', 'VERIFIED', true, array['VENISON']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -2992,7 +3036,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-vepr-jehne-complete-barf-suseny', 'Papa Don', 'Vepř / Jehně Complete BARF (sušený)', 'Pork & Lamb Complete Dried BARF', 'Sušené kompletní BARF krmivo (vepřové, jehněčí, kosti, vnitřnosti, příloha).', 'Dried complete pork and lamb BARF; exact ratios and side ingredients unspecified.', 'DRIED_BARF', 'VERIFIED', true, array['PORK', 'LAMB']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -3002,7 +3046,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-hovezi-complete-barf-suseny', 'Papa Don', 'Hovězí Complete BARF (sušený)', 'Beef Complete Dried BARF', 'Sušené kompletní BARF krmivo (hovězí svalovina, kosti, vnitřnosti, příloha).', 'Dried complete beef BARF; exact ratios and side ingredients unspecified.', 'DRIED_BARF', 'VERIFIED', true, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -3012,7 +3056,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-barf-zelenina-mrazena', 'Papa Don / RAK-Brno', 'BARF Zelenina mražená (sezónní mix)', 'Frozen Seasonal BARF Vegetable Mix', 'Mražený hotový mix sezónní zeleniny (přesné složení se mění podle sezóny).', 'Frozen seasonal vegetable mix; exact vegetable list varies by season.', 'SIDE_DISH', 'VERIFIED', true, '{}'::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -3022,7 +3066,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-donuv-perfect-mix', 'Papa Don', 'Donův Perfect mix (sušená příloha)', 'Don Perfect Mix (Dried Veg, Fruit, Seeds & Herbs)', 'Sušený mix zeleniny, ovoce, semen a bylinek bez uvedeného přesného poměru.', 'Dried blend of vegetables, fruit, seeds, and herbs; exact ratios unspecified.', 'SIDE_DISH', 'VERIFIED', true, '{}'::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -3032,7 +3076,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-100-zelenina-mix', 'Papa Don', '100% Zelenina mix (9 druhů, bez obilovin)', '100% Dried Vegetable Mix (9 Veg, Grain-Free)', 'Sušená denní příloha z 9 druhů čisté zeleniny bez ovoce a obilovin.', 'Dried side mix of 9 pure vegetables, fruit-free and grain-free; exact species ratios unspecified.', 'SIDE_DISH', 'VERIFIED', true, '{}'::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -3042,7 +3086,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-zelenina-s-jahly-mix', 'Papa Don', 'Zelenina s jáhly mix (sušená příloha)', 'Dried Vegetables with Millet Flakes Mix', 'Sušený mix jáhlových vloček, zeleniny, semen a bylinek.', 'Dried mix of millet flakes, vegetables, seeds, and herbs.', 'SIDE_DISH', 'VERIFIED', true, array['GRAINS']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -3052,7 +3096,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-zelenina-s-ryzi-mix', 'Papa Don', 'Zelenina s rýží mix (sušená příloha)', 'Dried Vegetables with Rice Flakes Mix', 'Sušený mix rýžových vloček, zeleniny, ovoce a bylinek.', 'Dried mix of rice flakes, vegetables, fruit, and herbs.', 'SIDE_DISH', 'VERIFIED', true, array['GRAINS']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -3062,7 +3106,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-mlsounuv-mix', 'Papa Don', 'Mlsounův mix (pohanka a kozí mléko)', 'Gourmet Side Mix (Buckwheat, Veg & Goat Milk)', 'Sušená zelenina a pohanka s kozím mlékem.', 'Dried vegetables and buckwheat with goat milk.', 'SIDE_DISH', 'VERIFIED', true, array['DAIRY']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -3072,7 +3116,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-fitness-life-mix', 'Papa Don', 'Fitness Life mix (pohanka a sušené mléko)', 'Fitness Life Side Mix (Buckwheat, Veg & Milk)', 'Sušená příloha z pohankových vloček, zeleniny, sušeného mléka a bylinek.', 'Dried side mix of buckwheat flakes, vegetables, milk powder, and herbs.', 'SIDE_DISH', 'VERIFIED', true, array['DAIRY']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -3082,7 +3126,7 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-mikrobiom-balancer', 'Papa Don', 'Mikrobiom Balancer', 'Microbiome Balancer (Tripe, Pumpkin, Flax & Fennel)', 'Sušené dršťky s dýní, lnem a fenyklem pro podporu střevního mikrobiomu.', 'Dried green tripe with pumpkin, flaxseed, and fennel for gut microbiome support.', 'SUPPLEMENT', 'VERIFIED', true, array['BEEF']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
@@ -3092,9 +3136,10 @@ with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
   values ('cat-imp-gastro-balancer', 'Papa Don', 'Gastro Balancer', 'Gastro Balancer (Psyllium, Pumpkin, Carrot & Apple)', 'Psyllium s dýní, mrkví a jablky pro pevnou a pravidelnou stolici.', 'Psyllium with pumpkin, carrot, and apple for firm, regular stools.', 'SUPPLEMENT', 'VERIFIED', true, '{}'::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
-    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
+    brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
 select id, 1, false, '[{"id":"cat-imp-gastro-balancer-l1","ingredientId":"ing-psyllium-husk","rawLabelText":"Psyllium","percentage":null,"hasGenericDeclaration":false},{"id":"cat-imp-gastro-balancer-l2","ingredientId":"ing-pumpkin","rawLabelText":"Dýně","percentage":null,"hasGenericDeclaration":false},{"id":"cat-imp-gastro-balancer-l3","ingredientId":"ing-carrots","rawLabelText":"Mrkev","percentage":null,"hasGenericDeclaration":false},{"id":"cat-imp-gastro-balancer-l4","ingredientId":"ing-apple","rawLabelText":"Jablka","percentage":null,"hasGenericDeclaration":false}]'::jsonb, '{}'::jsonb, array['SOLUBLE_FIBER', 'PREBIOTIC_FIBER', 'ANTIOXIDANTS']::text[], null from upserted
 on conflict (catalog_item_id, version_number) do update set is_composition_complete = excluded.is_composition_complete, lines_json = excluded.lines_json, nutrients_per_100g_json = excluded.nutrients_per_100g_json, functional_tags = excluded.functional_tags;
+commit;

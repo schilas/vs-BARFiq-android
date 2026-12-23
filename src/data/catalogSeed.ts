@@ -1816,13 +1816,13 @@ export const SEED_CATALOG_ITEMS: CatalogItem[] = [
     nameCs: 'Drůbeží BARF směs (kuřecí krky a prsa)',
     nameEn: 'Poultry BARF Blend (chicken necks & breast)',
     itemType: 'BARF_MIX',
-    verificationStatus: 'PENDING_REVIEW',
+    verificationStatus: 'VERIFIED',
     activeCompositionVersionId: 'comp-poultry-blend-v1',
     labelPhotoDataUrl: null,
     labelPhotoStoragePath: null,
-    createdByUserId: 'community-user-1',
-    verifiedByAdminUserId: null,
-    confirmationCount: 1,
+    createdByUserId: 'system-seed',
+    verifiedByAdminUserId: 'system-seed',
+    confirmationCount: 3,
     mergedIntoCatalogItemId: null,
     createdAt: '2026-11-15T10:00:00Z',
     updatedAt: '2026-11-15T10:00:00Z',
@@ -1834,13 +1834,14 @@ export const SEED_CATALOG_ITEMS: CatalogItem[] = [
     nameCs: 'Konzerva Masová směs (živočišné deriváty - neúplné složení)',
     nameEn: 'Canned Meat Mix (animal derivatives - incomplete label)',
     itemType: 'CANNED',
-    verificationStatus: 'PENDING_REVIEW',
+    verificationStatus: 'VERIFIED',
     activeCompositionVersionId: 'comp-incomplete-can-v1',
+    isUnverifiable: true,
     labelPhotoDataUrl: null,
     labelPhotoStoragePath: null,
-    createdByUserId: 'community-user-2',
-    verifiedByAdminUserId: null,
-    confirmationCount: 0,
+    createdByUserId: 'system-seed',
+    verifiedByAdminUserId: 'system-seed',
+    confirmationCount: 3,
     mergedIntoCatalogItemId: null,
     createdAt: '2026-11-20T12:00:00Z',
     updatedAt: '2026-11-20T12:00:00Z',
@@ -1848,6 +1849,10 @@ export const SEED_CATALOG_ITEMS: CatalogItem[] = [
   },
   ...IMPORTED_CATALOG_ITEMS,
 ];
+
+// We publish the exact list of starter food IDs so local upgrades only approve built-in shelf items and never touch community drafts.
+export const INITIAL_SEEDED_INGREDIENT_IDS: readonly string[] = SEED_INGREDIENTS.map((i) => i.id);
+export const INITIAL_SEEDED_CATALOG_ITEM_IDS: readonly string[] = SEED_CATALOG_ITEMS.map((c) => c.id);
 
 export const SEED_COMPOSITION_VERSIONS: ProductCompositionVersion[] = [
   {

@@ -2,7 +2,7 @@
 // Source: https://supabase.com/docs/reference/javascript/initializing
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-const RUNTIME_CONFIG_STORAGE_KEY = 'barfiq_supabase_runtime_config_v1';
+const LEGACY_RUNTIME_CONFIG_STORAGE_KEY = 'barfiq_supabase_runtime_config_v1';
 
 export interface SupabaseRuntimeConfig {
   url: string;
@@ -12,7 +12,7 @@ export interface SupabaseRuntimeConfig {
 let cachedClient: SupabaseClient | null = null;
 let cachedConfigKey = '';
 
-// We only permit real HTTPS Supabase project hostnames so tampered local storage can never redirect sign-ins or health data elsewhere.
+// We only permit real HTTPS Supabase project hostnames so malformed build addresses can never redirect sign-ins or health data elsewhere.
 export function isAllowedSupabaseUrl(raw: string): boolean {
   try {
     const parsed = new URL(raw.trim());
@@ -22,8 +22,16 @@ export function isAllowedSupabaseUrl(raw: string): boolean {
   }
 }
 
-// We read credentials from Vite environment settings first, or from optional runtime settings saved in the app.
+// We read cloud connection details strictly from build-time environment settings and clear any leftover browser override key.
 export function getSupabaseConfig(): SupabaseRuntimeConfig | null {
+  try {
+    if (globalThis.localStorage?.getItem(LEGACY_RUNTIME_CONFIG_STORAGE_KEY) !== null) {
+      globalThis.localStorage.removeItem(LEGACY_RUNTIME_CONFIG_STORAGE_KEY);
+    }
+  } catch {
+    // Storage may be unavailable in restricted contexts.
+  }
+
   const envUrl = (import.meta.env?.VITE_SUPABASE_URL as string | undefined)?.trim() ?? '';
   const envKey =
     (import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined)?.trim() ||
@@ -34,45 +42,7 @@ export function getSupabaseConfig(): SupabaseRuntimeConfig | null {
     return { url: envUrl, publishableKey: envKey };
   }
 
-  try {
-    const raw = globalThis.localStorage?.getItem(RUNTIME_CONFIG_STORAGE_KEY);
-    if (!raw) {
-      return null;
-    }
-    const parsed = JSON.parse(raw) as Partial<SupabaseRuntimeConfig>;
-    if (
-      typeof parsed.url === 'string' &&
-      isAllowedSupabaseUrl(parsed.url) &&
-      typeof parsed.publishableKey === 'string' &&
-      parsed.publishableKey.trim().length >= 16
-    ) {
-      return { url: parsed.url.trim(), publishableKey: parsed.publishableKey.trim() };
-    }
-  } catch {
-    return null;
-  }
-
   return null;
-}
-
-export function saveSupabaseRuntimeConfig(config: SupabaseRuntimeConfig | null): void {
-  cachedClient = null;
-  cachedConfigKey = '';
-  if (config && !isAllowedSupabaseUrl(config.url)) {
-    throw new Error('INVALID_SUPABASE_URL: Only https://<project-ref>.supabase.co URLs are permitted.');
-  }
-  try {
-    if (!config) {
-      globalThis.localStorage?.removeItem(RUNTIME_CONFIG_STORAGE_KEY);
-    } else {
-      globalThis.localStorage?.setItem(
-        RUNTIME_CONFIG_STORAGE_KEY,
-        JSON.stringify({ url: config.url.trim(), publishableKey: config.publishableKey.trim() }),
-      );
-    }
-  } catch {
-    // Storage may be unavailable in restricted contexts.
-  }
 }
 
 export function isSupabaseConfigured(): boolean {

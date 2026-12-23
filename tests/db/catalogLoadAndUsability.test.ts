@@ -44,6 +44,88 @@ describe('BARF catalog upgrade loading & end-to-end usability', () => {
     expect(importedUnverifiable?.isUnverifiable).toBe(true);
   });
 
+  it('approves all initial seeded ingredients and catalog items on backfill while keeping user-submitted items pending and preserving safety blocks', async () => {
+    // Seed a legacy install where starter catalog items were still PENDING_REVIEW and a user-submitted item is also PENDING_REVIEW.
+    const legacySeeded = SEED_CATALOG_ITEMS.slice(0, 3).map((item) => ({
+      ...item,
+      verificationStatus: 'PENDING_REVIEW' as const,
+      verifiedByAdminUserId: null,
+      confirmationCount: 0,
+    }));
+    await db.catalogItems.bulkPut(legacySeeded);
+    await db.ingredients.bulkPut(
+      SEED_INGREDIENTS.slice(0, 5).map((ing) => ({ ...ing, isVerifiedBase: false })),
+    );
+    await db.catalogItems.add({
+      id: 'user-submitted-item-1',
+      brand: 'Komunita',
+      nameCs: 'Uživatelská směs',
+      nameEn: 'User Mix',
+      itemType: 'BARF_MIX',
+      verificationStatus: 'PENDING_REVIEW',
+      activeCompositionVersionId: 'comp-user-1',
+      labelPhotoDataUrl: null,
+      labelPhotoStoragePath: null,
+      createdByUserId: 'user-123',
+      verifiedByAdminUserId: null,
+      confirmationCount: 0,
+      mergedIntoCatalogItemId: null,
+      createdAt: '2026-12-20T10:00:00Z',
+      updatedAt: '2026-12-20T10:00:00Z',
+      syncStatus: 'PENDING_UPLOAD',
+    });
+
+    await repo.ensureReferenceDataSeeded();
+
+    // Every initial seeded raw staple must be approved/verified.
+    const allIngredients = await db.ingredients.toArray();
+    expect(allIngredients.length).toBe(SEED_INGREDIENTS.length);
+    expect(allIngredients.every((i) => i.isVerifiedBase)).toBe(true);
+
+    // Every initial seeded catalog item must be VERIFIED with >=3 confirmations.
+    for (const seedItem of SEED_CATALOG_ITEMS) {
+      const stored = await db.catalogItems.get(seedItem.id);
+      expect(stored?.verificationStatus).toBe('VERIFIED');
+      expect(stored?.confirmationCount).toBeGreaterThanOrEqual(3);
+    }
+
+    // Existing user-submitted item must remain PENDING_REVIEW.
+    const userItem = await db.catalogItems.get('user-submitted-item-1');
+    expect(userItem?.verificationStatus).toBe('PENDING_REVIEW');
+    expect(userItem?.confirmationCount).toBe(0);
+
+    // Safety boundary: incomplete derivatives can is VERIFIED in catalog review, yet still CANNOT_VERIFY in eligibilityEngine.
+    const ctx = await repo.buildEligibilityContext('hh-test');
+    const { checkEligibility } = await import('../../src/domain/eligibilityEngine');
+    const incompleteVerdict = checkEligibility('CATALOG_ITEM', 'cat-incomplete-derivatives-can', [], ctx);
+    expect(incompleteVerdict.status).toBe('CANNOT_VERIFY');
+    expect(incompleteVerdict.canAutoPlan).toBe(false);
+
+    // Safety boundary: poultry blend is VERIFIED in catalog review, yet still FORBIDDEN for poultry-allergic dogs.
+    const poultryVerdict = checkEligibility(
+      'CATALOG_ITEM',
+      'cat-poultry-blend-pending',
+      [
+        {
+          id: 'r1',
+          dogId: 'd1',
+          householdId: 'hh-test',
+          restrictionType: 'CONFIRMED_ALLERGY',
+          targetKind: 'ALLERGEN_GROUP',
+          ingredientId: null,
+          allergenGroup: 'POULTRY',
+          notes: '',
+          createdAt: '2026-12-20T00:00:00Z',
+          updatedAt: '2026-12-20T00:00:00Z',
+          syncStatus: 'SYNCED',
+        },
+      ],
+      ctx,
+    );
+    expect(poultryVerdict.status).toBe('FORBIDDEN');
+    expect(poultryVerdict.canAutoPlan).toBe(false);
+  });
+
   it('allows stocking, manually planning, and logging both newly added raw staples and imported commercial mixes', async () => {
     await repo.ensureReferenceDataSeeded();
 

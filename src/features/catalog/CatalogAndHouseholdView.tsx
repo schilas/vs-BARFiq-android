@@ -1,11 +1,10 @@
 // We unite the USDA catalog, community product verification workflow, dog-filtered recipe gallery,
-// household role sharing (Owner/Admin/Member), legal consent receipt, and optional Supabase cloud setup.
+// household role sharing (Owner/Admin/Member), legal consent receipt, and local cache maintenance.
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
   CheckCircle2,
-  Cloud,
   Copy,
   Flag,
   Lock,
@@ -24,11 +23,7 @@ import {
   checkEligibility,
   evaluateCommunityRecipeSafety,
 } from '../../domain/eligibilityEngine';
-import {
-  getSupabaseConfig,
-  saveSupabaseRuntimeConfig,
-  uploadCompressedMediaToStorage,
-} from '../../lib/supabaseClient';
+import { uploadCompressedMediaToStorage } from '../../lib/supabaseClient';
 import type { CatalogItemType, HouseholdRole } from '../../types/domain';
 
 export function CatalogAndHouseholdView() {
@@ -76,11 +71,6 @@ export function CatalogAndHouseholdView() {
   const [inviteRole, setInviteRole] = useState<Exclude<HouseholdRole, 'OWNER'>>('MEMBER');
   const [joinCode, setJoinCode] = useState('');
   const [lastInviteCode, setLastInviteCode] = useState<string | null>(null);
-
-  // Optional Supabase cloud configuration state
-  const existingCloud = getSupabaseConfig();
-  const [cloudUrl, setCloudUrl] = useState(existingCloud?.url ?? '');
-  const [cloudKey, setCloudKey] = useState(existingCloud?.publishableKey ?? '');
 
   const ingredients = useLiveQuery(() => db.ingredients.toArray(), [db]) ?? [];
   const catalogItems =
@@ -215,17 +205,6 @@ export function CatalogAndHouseholdView() {
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Neplatný zvací kód.');
     }
-  };
-
-  const handleSaveCloud = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!cloudUrl.trim() || !cloudKey.trim()) {
-      saveSupabaseRuntimeConfig(null);
-      setFeedback(t('catalog.cloudClearedFeedback'));
-      return;
-    }
-    saveSupabaseRuntimeConfig({ url: cloudUrl.trim(), publishableKey: cloudKey.trim() });
-    setFeedback(t('catalog.cloudSavedFeedback'));
   };
 
   return (
@@ -757,7 +736,7 @@ export function CatalogAndHouseholdView() {
         })()}
       </section>
 
-      {/* Household Sharing (Owner / Admin / Member) + Supabase Cloud Settings + Consent Receipt */}
+      {/* Household Sharing (Owner / Admin / Member) + Legal Consent Receipt & Cache Maintenance */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <section className="aura-card p-5 space-y-4">
           <div className="flex items-center justify-between">
@@ -863,37 +842,12 @@ export function CatalogAndHouseholdView() {
           </div>
         </section>
 
-        {/* Supabase Cloud Config, Legal Consent Receipt & Cache Maintenance */}
+        {/* Legal Consent Receipt, Cache Maintenance & Sign Out */}
         <section className="aura-card p-5 space-y-4">
           <h2 className="m-0 inline-flex items-center gap-2 text-lg font-bold">
-            <Cloud size={18} aria-hidden="true" />
-            <span>{t('catalog.cloudConfigTitle')}</span>
+            <ShieldCheck size={18} aria-hidden="true" />
+            <span>{t('catalog.accountAndMaintenanceTitle')}</span>
           </h2>
-          <p className="m-0 text-xs" style={{ color: 'var(--text-muted)' }}>
-            {t('catalog.cloudConfigHint')}
-          </p>
-
-          <form onSubmit={handleSaveCloud} className="space-y-2.5">
-            <input
-              type="url"
-              aria-label="Supabase URL"
-              value={cloudUrl}
-              onChange={(e) => setCloudUrl(e.target.value)}
-              placeholder="https://<20-znaku-ref>.supabase.co"
-              className="aura-input text-xs"
-            />
-            <input
-              type="text"
-              aria-label="Supabase Publishable Key"
-              value={cloudKey}
-              onChange={(e) => setCloudKey(e.target.value)}
-              placeholder="sb_publishable_..."
-              className="aura-input text-xs"
-            />
-            <button type="submit" className="aura-btn-secondary w-full text-xs">
-              {t('catalog.saveCloudConfig')}
-            </button>
-          </form>
 
           {latestConsent && (
             <div className="rounded-lg border p-3 text-xs" style={{ borderColor: 'var(--border-subtle)' }}>

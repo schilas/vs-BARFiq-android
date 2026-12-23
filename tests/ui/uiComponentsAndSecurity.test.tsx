@@ -113,16 +113,32 @@ describe('Zod Boundary Schemas (TEST-2 / CQ-11)', () => {
 });
 
 describe('Supabase URL Allowlist & Sync Engine Resilience (SEC-4, TEST-3, PERF-2, CQ-5, CQ-1)', () => {
-  it('enforces strict https://<20-char>.supabase.co hostname allowlist', () => {
+  it('enforces strict https://<20-char>.supabase.co hostname allowlist and ignores stale localStorage overrides', () => {
     expect(supabaseClientModule.isAllowedSupabaseUrl('https://zsqaekkbzlofsrlteoav.supabase.co')).toBe(true);
     expect(supabaseClientModule.isAllowedSupabaseUrl('https://evil.example.com')).toBe(false);
     expect(supabaseClientModule.isAllowedSupabaseUrl('http://zsqaekkbzlofsrlteoav.supabase.co')).toBe(false);
-    expect(() =>
-      supabaseClientModule.saveSupabaseRuntimeConfig({
-        url: 'https://attacker.example.com',
-        publishableKey: 'sb_publishable_1234567890123456',
+
+    vi.stubEnv('VITE_SUPABASE_URL', '');
+    vi.stubEnv('VITE_SUPABASE_PUBLISHABLE_KEY', '');
+    window.localStorage.setItem(
+      'barfiq_supabase_runtime_config_v1',
+      JSON.stringify({
+        url: 'https://zsqaekkbzlofsrlteoav.supabase.co',
+        publishableKey: 'sb_publishable_stale_override_123456',
       }),
-    ).toThrow(/INVALID_SUPABASE_URL/);
+    );
+
+    expect(supabaseClientModule.getSupabaseConfig()).toBeNull();
+    expect(window.localStorage.getItem('barfiq_supabase_runtime_config_v1')).toBeNull();
+
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://zsqaekkbzlofsrlteoav.supabase.co');
+    vi.stubEnv('VITE_SUPABASE_PUBLISHABLE_KEY', 'sb_publishable_env_1234567890');
+    expect(supabaseClientModule.getSupabaseConfig()).toEqual({
+      url: 'https://zsqaekkbzlofsrlteoav.supabase.co',
+      publishableKey: 'sb_publishable_env_1234567890',
+    });
+
+    vi.unstubAllEnvs();
   });
 
   it('coalesces concurrent flushSyncQueue calls, increments attempts on failure, and keeps feedingSnapshots PENDING_UPLOAD if snapshot sync fails', async () => {

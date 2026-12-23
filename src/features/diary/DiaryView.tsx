@@ -1,7 +1,15 @@
 // We let owners record real meals with live recursive allergy checks and inspect both Layer 1 and Layer 2 nutrition.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlertTriangle, CheckCircle2, CloudDownload, PlusCircle, ShieldCheck } from 'lucide-react';
+import {
+  AlertTriangle,
+  CalendarCheck,
+  CheckCircle2,
+  CloudDownload,
+  PlusCircle,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { SafetyBadge } from '../../components/ui/SafetyBadge';
 import { SearchableSelect, type SearchableOption } from '../../components/ui/SearchableSelect';
@@ -15,11 +23,17 @@ import { fetchOlderHistoryOnline } from '../../db/syncEngine';
 import { calculateDogNutritionalNeeds } from '../../domain/dogNeeds';
 import { checkEligibility, type EligibilityCatalogContext } from '../../domain/eligibilityEngine';
 import { evaluateFunctionalCoverage } from '../../domain/functionalTracker';
+import { resolveStockLotCategory } from '../../domain/mealPlanner';
 import {
   evaluateRollingWindowNutrition,
   snapshotToMealNutritionSummary,
 } from '../../domain/nutritionEngine';
-import type { FeedingEvent, FoodReferenceKind } from '../../types/domain';
+import type {
+  FeedingEvent,
+  FoodReferenceKind,
+  PlannedMeal,
+  PlannedMealItem,
+} from '../../types/domain';
 
 interface SelectableFeedSource {
   compositeKey: string;
@@ -35,6 +49,10 @@ export function DiaryView() {
   const { db, repo, currentUser, activeHouseholdId, activeDog, locale, setActiveTab } =
     useAppContext();
 
+  const [isEntryFormOpen, setIsEntryFormOpen] = useState(false);
+  const [selectedPlanDate, setSelectedPlanDate] = useState<string>('');
+  const [selectedPlannedMealId, setSelectedPlannedMealId] = useState<string | null>(null);
+  const [selectedPlannedItemId, setSelectedPlannedItemId] = useState<string | null>(null);
   const [selectedSourceKey, setSelectedSourceKey] = useState('INGREDIENT:ing-beef-chuck');
   const [grams, setGrams] = useState('250');
   const [fedAt, setFedAt] = useState(() => new Date().toISOString().slice(0, 16));
@@ -46,6 +64,25 @@ export function DiaryView() {
   const [logBusy, setLogBusy] = useState(false);
   const [olderCloudFeedings, setOlderCloudFeedings] = useState<FeedingEvent[]>([]);
   const [olderCloudNote, setOlderCloudNote] = useState<string | null>(null);
+
+  const openTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const entryPanelRef = useRef<HTMLDivElement | null>(null);
+
+  // We move keyboard focus smoothly into the opened drawer and return it to the trigger button when closed.
+  const closeEntryForm = () => {
+    setIsEntryFormOpen(false);
+    setSelectedPlannedMealId(null);
+    setSelectedPlannedItemId(null);
+    requestAnimationFrame(() => {
+      openTriggerRef.current?.focus();
+    });
+  };
+
+  useEffect(() => {
+    if (isEntryFormOpen) {
+      entryPanelRef.current?.focus();
+    }
+  }, [isEntryFormOpen]);
 
   const ingredients = useLiveQuery(() => db.ingredients.toArray(), [db]) ?? [];
   const catalogItems = useLiveQuery(() => db.catalogItems.toArray(), [db]) ?? [];
@@ -85,6 +122,40 @@ export function DiaryView() {
           : [],
       [db, activeDogId],
     ) ?? [];
+
+  // We pull the active dog's latest meal plan together with its planned slots and reservation locks
+  // so owners can pick predefined portions directly inside the Diary without re-typing weights.
+  const activePlanBundle = useLiveQuery(
+    async () => {
+      if (!activeDogId) {
+        return { activePlan: null, plannedMeals: [], reservations: [] };
+      }
+      const dogPlans = await db.mealPlans.where('dogId').equals(activeDogId).toArray();
+      const eligiblePlans = dogPlans
+        .filter((p) => p.status !== 'ARCHIVED')
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const latestPlan = eligiblePlans[0] ?? null;
+      if (!latestPlan) {
+        return { activePlan: null, plannedMeals: [], reservations: [] };
+      }
+      const [plannedMeals, reservations] = await Promise.all([
+        db.plannedMeals.where('mealPlanId').equals(latestPlan.id).sortBy('plannedDate'),
+        db.stockReservations.where('mealPlanId').equals(latestPlan.id).toArray(),
+      ]);
+      return { activePlan: latestPlan, plannedMeals, reservations };
+    },
+    [db, activeDogId],
+  );
+
+  const activePlan = activePlanBundle?.activePlan ?? null;
+  const activePlannedMeals = useMemo(
+    () => activePlanBundle?.plannedMeals ?? [],
+    [activePlanBundle?.plannedMeals],
+  );
+  const activePlanReservations = useMemo(
+    () => activePlanBundle?.reservations ?? [],
+    [activePlanBundle?.reservations],
+  );
 
   const catalogCtx: EligibilityCatalogContext = useMemo(
     () => ({
@@ -158,6 +229,106 @@ export function DiaryView() {
     [activeDog],
   );
 
+  // We organize unlogged planned portions by calendar day and slot so owners see what is still waiting to be fed.
+  const { availablePlanDates, effectivePlanDate, unloggedMealsForDate } = useMemo(() => {
+    if (!activePlan || activePlannedMeals.length === 0) {
+      return {
+        availablePlanDates: [] as string[],
+        effectivePlanDate: '',
+        unloggedMealsForDate: [] as Array<{
+          meal: PlannedMeal;
+          slotTitle: string;
+          items: Array<{ item: PlannedMealItem; categoryLabel: string | null }>;
+        }>,
+      };
+    }
+
+    const dates = Array.from(
+      new Set(activePlannedMeals.map((m) => m.plannedDate.slice(0, 10))),
+    ).sort((a, b) => a.localeCompare(b));
+
+    const isItemAlreadyLogged = (meal: PlannedMeal, item: PlannedMealItem): boolean => {
+      if (item.refKind === 'STOCK_LOT') {
+        const mealLocks = activePlanReservations.filter(
+          (r) => r.plannedMealId === meal.id && r.stockLotId === item.refId,
+        );
+        if (mealLocks.length > 0) {
+          return mealLocks.every((r) => r.status === 'CONSUMED');
+        }
+      }
+      const dateKey = meal.plannedDate.slice(0, 10);
+      return snapshots.some(
+        (snap) =>
+          snap.capturedAt.slice(0, 10) === dateKey &&
+          snap.frozenItems.some(
+            (fi) =>
+              fi.refId === item.refId &&
+              Math.abs(fi.grams - item.grams) <= 1 &&
+              (fi.stockLotId === item.refId || fi.refKind === item.refKind),
+          ),
+      );
+    };
+
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const firstDateWithUnlogged = dates.find((d) =>
+      activePlannedMeals
+        .filter((m) => m.plannedDate.slice(0, 10) === d)
+        .some((m) => m.items.some((it) => !isItemAlreadyLogged(m, it))),
+    );
+    const chosenDate =
+      selectedPlanDate && dates.includes(selectedPlanDate)
+        ? selectedPlanDate
+        : dates.includes(todayKey)
+          ? todayKey
+          : (firstDateWithUnlogged ?? dates[0] ?? '');
+
+    const dayMeals = activePlannedMeals
+      .filter((m) => m.plannedDate.slice(0, 10) === chosenDate)
+      .sort((a, b) => a.mealSlot - b.mealSlot);
+
+    const grouped = dayMeals
+      .map((meal) => {
+        const remainingItems = meal.items
+          .filter((item) => !isItemAlreadyLogged(meal, item))
+          .map((item) => {
+            let category = null;
+            if (item.refKind === 'STOCK_LOT') {
+              const lot = catalogCtx.stockLotsById[item.refId];
+              category = lot ? resolveStockLotCategory(lot, catalogCtx) : null;
+            } else if (item.refKind === 'INGREDIENT') {
+              category = catalogCtx.ingredientsById[item.refId]?.category ?? null;
+            }
+            const categoryLabel = category ? t(`dogs.cat${category}`, { defaultValue: category }) : null;
+            return { item, categoryLabel };
+          });
+        const slotTitle = meal.slotName?.trim()
+          ? meal.slotName.trim()
+          : `${t('planner.slotLabel')} ${meal.mealSlot}`;
+        return { meal, slotTitle, items: remainingItems };
+      })
+      .filter((group) => group.items.length > 0);
+
+    return {
+      availablePlanDates: dates,
+      effectivePlanDate: chosenDate,
+      unloggedMealsForDate: grouped,
+    };
+  }, [activePlan, activePlannedMeals, activePlanReservations, snapshots, selectedPlanDate, catalogCtx, t]);
+
+  const handleSelectPlannedPortion = (
+    meal: PlannedMeal,
+    slotTitle: string,
+    item: PlannedMealItem,
+  ) => {
+    setSelectedSourceKey(`${item.refKind}:${item.refId}`);
+    setGrams(String(Math.round(item.grams)));
+    setNotes(slotTitle);
+    setOverrideConfirmed(false);
+    setSelectedPlannedMealId(meal.id);
+    setSelectedPlannedItemId(item.id);
+    setLogError(null);
+  };
+
   // Compute Layer 1 period balance (Ca:P and exact EPA/DHA) and Layer 2 functional frequency over the selected rolling window.
   const { periodBalance, mealsInWindowCount, functionalReport, todayGrams } = useMemo(() => {
     if (!targets) {
@@ -226,6 +397,7 @@ export function DiaryView() {
       await repo.logFeedingEvent(currentUser.id, {
         householdId: activeHouseholdId,
         dogId: activeDog.id,
+        plannedMealId: selectedPlannedMealId,
         fedAt: safeFedAtIso,
         items: [
           {
@@ -249,6 +421,8 @@ export function DiaryView() {
 
     setNotes('');
     setOverrideConfirmed(false);
+    setSelectedPlannedMealId(null);
+    setSelectedPlannedItemId(null);
     setStatusMessage(t('diary.savedFeedback', { label: activeSource.label, grams: numericGrams }));
   };
 
@@ -271,124 +445,291 @@ export function DiaryView() {
 
   return (
     <div className="space-y-6">
-      {/* Bento Top Row: Quick Feeding Logger + Daily KPI Targets */}
+      {/* Bento Top Row: Collapsible Feeding Logger + Daily KPI Targets */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <section aria-labelledby="diary-heading" className="aura-card p-5 lg:col-span-2">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <h1 id="diary-heading" className="m-0 text-2xl font-bold">
-              {t('diary.title')}
-            </h1>
-            {liveVerdict && <SafetyBadge status={liveVerdict.status} result={liveVerdict} showTrace />}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 id="diary-heading" className="m-0 text-2xl font-bold">
+                {t('diary.title')}
+              </h1>
+              {!isEntryFormOpen && (
+                <p className="m-0 mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  {t('diary.entryFormHint')}
+                </p>
+              )}
+            </div>
+
+            <button
+              ref={openTriggerRef}
+              type="button"
+              aria-expanded={isEntryFormOpen}
+              aria-controls="diary-entry-panel"
+              onClick={() => {
+                if (isEntryFormOpen) {
+                  closeEntryForm();
+                } else {
+                  setIsEntryFormOpen(true);
+                }
+              }}
+              className={isEntryFormOpen ? 'aura-btn-secondary' : 'aura-btn-primary'}
+            >
+              {isEntryFormOpen ? (
+                <>
+                  <X size={17} aria-hidden="true" />
+                  <span>{t('diary.closeEntryFormCta')}</span>
+                </>
+              ) : (
+                <>
+                  <PlusCircle size={18} aria-hidden="true" />
+                  <span>{t('diary.logFeedingCta')}</span>
+                </>
+              )}
+            </button>
           </div>
 
-          <form onSubmit={handleLogSubmit} className="space-y-4">
-            <SearchableSelect
-              id="feeding-source"
-              label={t('diary.selectItemLabel')}
-              options={searchableOptions}
-              value={activeSource?.compositeKey ?? ''}
-              onChange={(val) => {
-                setSelectedSourceKey(val);
-                setOverrideConfirmed(false);
+          {statusMessage && !isEntryFormOpen && (
+            <div
+              className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium"
+              style={{ color: 'var(--text-accent)' }}
+              role="status"
+            >
+              <CheckCircle2 size={16} aria-hidden="true" />
+              <span>{statusMessage}</span>
+            </div>
+          )}
+
+          {isEntryFormOpen && (
+            <div
+              id="diary-entry-panel"
+              ref={entryPanelRef}
+              tabIndex={-1}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  closeEntryForm();
+                }
               }}
-              placeholder={t('diary.searchFeedPlaceholder')}
-            />
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1">
-                <label htmlFor="feeding-grams" className="text-sm font-medium">
-                  {t('diary.gramsLabel')}
-                </label>
-                <input
-                  id="feeding-grams"
-                  type="number"
-                  min={1}
-                  max={5000}
-                  step="1"
-                  required
-                  value={grams}
-                  onChange={(e) => setGrams(e.target.value)}
-                  className="aura-input tabular-nums"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label htmlFor="feeding-date" className="text-sm font-medium">
-                  {t('diary.dateTimeLabel')}
-                </label>
-                <input
-                  id="feeding-date"
-                  type="datetime-local"
-                  value={fedAt}
-                  onChange={(e) => setFedAt(e.target.value)}
-                  className="aura-input"
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-1">
-              <label htmlFor="feeding-notes" className="text-sm font-medium">
-                {t('diary.notesLabel')}
-              </label>
-              <input
-                id="feeding-notes"
-                type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                className="aura-input"
-                placeholder={t('diary.notesPlaceholder')}
-              />
-            </div>
-
-            {liveVerdict?.requiresWarningOnManualLog && (
-              <label
-                className="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm"
+              className="mt-4 space-y-4 border-t pt-4 outline-none"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              {/* Predefined Portions from Active Meal Plan */}
+              <div
+                className="space-y-3 rounded-lg border p-3.5"
                 style={{
-                  borderColor:
-                    liveVerdict.status === 'FORBIDDEN'
-                      ? 'var(--safety-forbidden-bg)'
-                      : 'var(--safety-verify-bg)',
+                  borderColor: 'var(--border-subtle)',
                   backgroundColor: 'var(--bg-elevated)',
                 }}
               >
-                <input
-                  type="checkbox"
-                  checked={overrideConfirmed}
-                  onChange={(e) => setOverrideConfirmed(e.target.checked)}
-                  className="mt-1 h-5 w-5 shrink-0"
-                />
-                <span>
-                  {t('safety.manualOverridePrompt', { status: t(`safety.${liveVerdict.status}`) })}
-                </span>
-              </label>
-            )}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="m-0 inline-flex items-center gap-1.5 text-sm font-bold">
+                    <CalendarCheck size={16} aria-hidden="true" />
+                    <span>{t('diary.plannedPickerTitle')}</span>
+                  </h2>
+                  {availablePlanDates.length > 0 && (
+                    <div className="flex items-center gap-2">
+                      <label htmlFor="diary-plan-date" className="text-xs font-medium">
+                        {t('diary.plannedDateLabel')}
+                      </label>
+                      <select
+                        id="diary-plan-date"
+                        value={effectivePlanDate}
+                        onChange={(e) => setSelectedPlanDate(e.target.value)}
+                        className="aura-input w-auto py-1 text-xs"
+                      >
+                        {availablePlanDates.map((d) => (
+                          <option key={d} value={d}>
+                            {d}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="submit"
-                disabled={logBusy || Boolean(liveVerdict?.requiresWarningOnManualLog && !overrideConfirmed)}
-                className="aura-btn-primary"
-              >
-                <PlusCircle size={18} aria-hidden="true" />
-                <span>{t('diary.logFeedingCta')}</span>
-              </button>
-              {logError && (
-                <span className="text-sm font-medium" style={{ color: 'var(--text-danger)' }} role="alert">
-                  {logError}
+                {!activePlan || availablePlanDates.length === 0 ? (
+                  <p className="m-0 text-xs" style={{ color: 'var(--text-muted)' }}>
+                    {t('diary.plannedNoActivePlan')}
+                  </p>
+                ) : unloggedMealsForDate.length === 0 ? (
+                  <p className="m-0 text-xs" style={{ color: 'var(--text-muted)' }}>
+                    {t('diary.plannedAllLogged')}
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {unloggedMealsForDate.map(({ meal, slotTitle, items }) => (
+                      <div key={meal.id} className="space-y-1.5">
+                        <div
+                          className="text-xs font-semibold"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          {slotTitle}
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {items.map(({ item, categoryLabel }) => {
+                            const isSelected = selectedPlannedItemId === item.id;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                aria-pressed={isSelected}
+                                onClick={() => handleSelectPlannedPortion(meal, slotTitle, item)}
+                                className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-colors"
+                                style={{
+                                  borderColor: isSelected
+                                    ? 'var(--aura-phthalo)'
+                                    : 'var(--border-strong)',
+                                  backgroundColor: isSelected
+                                    ? 'var(--aura-phthalo)'
+                                    : 'var(--bg-surface)',
+                                  color: isSelected ? '#F0EDE4' : 'var(--text-primary)',
+                                }}
+                              >
+                                <span className="font-semibold">{item.label}</span>
+                                {categoryLabel && (
+                                  <span className="opacity-80">({categoryLabel})</span>
+                                )}
+                                <span className="font-display tabular-nums font-bold">
+                                  {Math.round(item.grams)} g
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  {t('diary.manualEntryDivider')}
                 </span>
-              )}
-              {statusMessage && (
-                <span
-                  className="inline-flex items-center gap-1.5 text-sm font-medium"
-                  style={{ color: 'var(--text-accent)' }}
-                  role="status"
-                >
-                  <CheckCircle2 size={16} aria-hidden="true" />
-                  {statusMessage}
-                </span>
-              )}
+                {liveVerdict && (
+                  <SafetyBadge status={liveVerdict.status} result={liveVerdict} showTrace />
+                )}
+              </div>
+
+              <form onSubmit={handleLogSubmit} className="space-y-4">
+                <SearchableSelect
+                  id="feeding-source"
+                  label={t('diary.selectItemLabel')}
+                  options={searchableOptions}
+                  value={activeSource?.compositeKey ?? ''}
+                  onChange={(val) => {
+                    setSelectedSourceKey(val);
+                    setSelectedPlannedMealId(null);
+                    setSelectedPlannedItemId(null);
+                    setOverrideConfirmed(false);
+                  }}
+                  placeholder={t('diary.searchFeedPlaceholder')}
+                />
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="feeding-grams" className="text-sm font-medium">
+                      {t('diary.gramsLabel')}
+                    </label>
+                    <input
+                      id="feeding-grams"
+                      type="number"
+                      min={1}
+                      max={5000}
+                      step="1"
+                      required
+                      value={grams}
+                      onChange={(e) => setGrams(e.target.value)}
+                      className="aura-input tabular-nums"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="feeding-date" className="text-sm font-medium">
+                      {t('diary.dateTimeLabel')}
+                    </label>
+                    <input
+                      id="feeding-date"
+                      type="datetime-local"
+                      value={fedAt}
+                      onChange={(e) => setFedAt(e.target.value)}
+                      className="aura-input"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="feeding-notes" className="text-sm font-medium">
+                    {t('diary.notesLabel')}
+                  </label>
+                  <input
+                    id="feeding-notes"
+                    type="text"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    className="aura-input"
+                    placeholder={t('diary.notesPlaceholder')}
+                  />
+                </div>
+
+                {liveVerdict?.requiresWarningOnManualLog && (
+                  <label
+                    className="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm"
+                    style={{
+                      borderColor:
+                        liveVerdict.status === 'FORBIDDEN'
+                          ? 'var(--safety-forbidden-bg)'
+                          : 'var(--safety-verify-bg)',
+                      backgroundColor: 'var(--bg-elevated)',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={overrideConfirmed}
+                      onChange={(e) => setOverrideConfirmed(e.target.checked)}
+                      className="mt-1 h-5 w-5 shrink-0"
+                    />
+                    <span>
+                      {t('safety.manualOverridePrompt', { status: t(`safety.${liveVerdict.status}`) })}
+                    </span>
+                  </label>
+                )}
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="submit"
+                    disabled={logBusy || Boolean(liveVerdict?.requiresWarningOnManualLog && !overrideConfirmed)}
+                    className="aura-btn-primary"
+                  >
+                    <PlusCircle size={18} aria-hidden="true" />
+                    <span>{t('diary.saveFeeding')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={closeEntryForm}
+                    className="aura-btn-secondary"
+                  >
+                    {t('app.cancel')}
+                  </button>
+                  {logError && (
+                    <span className="text-sm font-medium" style={{ color: 'var(--text-danger)' }} role="alert">
+                      {logError}
+                    </span>
+                  )}
+                  {statusMessage && (
+                    <span
+                      className="inline-flex items-center gap-1.5 text-sm font-medium"
+                      style={{ color: 'var(--text-accent)' }}
+                      role="status"
+                    >
+                      <CheckCircle2 size={16} aria-hidden="true" />
+                      {statusMessage}
+                    </span>
+                  )}
+                </div>
+              </form>
             </div>
-          </form>
+          )}
         </section>
 
         {/* Daily Dynamic Targets KPI Card */}

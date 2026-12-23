@@ -2,6 +2,28 @@
 // Source: https://zod.dev/
 import { z } from 'zod';
 
+export const MealSlotRoutineSchema = z.object({
+  slotNumber: z.number().int().min(1).max(6),
+  name: z.string().trim().min(1, 'Zadejte název slotu').max(60),
+  allowedCategories: z
+    .array(
+      z.enum([
+        'MUSCLE_MEAT',
+        'RAW_MEATY_BONE',
+        'LIVER',
+        'SECRETING_ORGAN',
+        'OILY_FISH',
+        'VEGETABLE',
+        'FRUIT',
+        'DAIRY_FERMENTED',
+        'EGG',
+        'OIL_FAT',
+        'SUPPLEMENT',
+      ]),
+    )
+    .min(1, 'Vyberte alespoň jednu kategorii v každém slotu'),
+});
+
 // We check dog profile inputs so weights, birth dates, and body scores stay within healthy real-world limits.
 export const DogProfileInputSchema = z.object({
   name: z.string().trim().min(1, 'Zadejte jméno psa').max(80),
@@ -23,6 +45,7 @@ export const DogProfileInputSchema = z.object({
   mcs: z.enum(['NORMAL', 'MILD_LOSS', 'MODERATE_LOSS', 'SEVERE_LOSS']),
   dietStyle: z.enum(['BARF_CLASSIC', 'PREY_80_10_10', 'MONOPROTEIN', 'CUSTOM']).optional(),
   monoproteinSource: z.string().nullable().optional(),
+  mealSlotRoutines: z.array(MealSlotRoutineSchema).max(6).optional(),
   customMusclePct: z.number().min(0).max(100).nullable().optional(),
   customBonePct: z.number().min(0).max(100).nullable().optional(),
   customLiverPct: z.number().min(0).max(100).nullable().optional(),

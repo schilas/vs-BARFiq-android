@@ -1,7 +1,7 @@
 // We manage dog profiles, breed-based dynamic nutrition needs, hard restrictions, health logs, and veterinary PDF reports.
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { FileDown, HeartPulse, Plus, ShieldAlert, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, FileDown, HeartPulse, Plus, ShieldAlert, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { CompressedPhotoInput } from '../../components/ui/CompressedPhotoInput';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
@@ -10,6 +10,13 @@ import { DOG_BREEDS } from '../../data/breeds';
 import { ALLERGEN_GROUP_LABELS } from '../../data/nutrients';
 import { calculateDogNutritionalNeeds } from '../../domain/dogNeeds';
 import { evaluateFunctionalCoverage } from '../../domain/functionalTracker';
+import {
+  buildMealRoutinePreset,
+  getVisibleSlotCategories,
+  stripDisallowedSlotCategories,
+  validateMealSlotRoutines,
+  type MealRoutinePresetId,
+} from '../../domain/mealRoutine';
 import {
   evaluateRollingWindowNutrition,
   snapshotToMealNutritionSummary,
@@ -28,32 +35,27 @@ import type {
   RestrictionType,
 } from '../../types/domain';
 
-const SLOT_CATEGORY_OPTIONS: IngredientCategory[] = [
-  'MUSCLE_MEAT',
-  'RAW_MEATY_BONE',
-  'LIVER',
-  'SECRETING_ORGAN',
-  'OILY_FISH',
-  'VEGETABLE',
-  'FRUIT',
-  'DAIRY_FERMENTED',
-];
-
-const MORNING_BONES_EVENING_MUSCLE_ROUTINE: MealSlotRoutine[] = [
-  { slotNumber: 1, name: 'Ráno: Kosti', allowedCategories: ['RAW_MEATY_BONE'] },
-  {
-    slotNumber: 2,
-    name: 'Večer: Maso a orgány',
-    allowedCategories: ['MUSCLE_MEAT', 'LIVER', 'SECRETING_ORGAN', 'VEGETABLE', 'FRUIT'],
-  },
-];
-
-// We renumber meal slots consecutively (1..N) after any addition or deletion so planner slots stay predictable.
+// We renumber meal slots consecutively (1..N) after any addition, move, or deletion so planner slots stay predictable.
 function normalizeSlots(slots: MealSlotRoutine[]): MealSlotRoutine[] {
   return slots.map((slot, idx) => ({
     ...slot,
     slotNumber: idx + 1,
   }));
+}
+
+function moveSlotItem(
+  slots: MealSlotRoutine[],
+  index: number,
+  direction: -1 | 1,
+): MealSlotRoutine[] {
+  const target = index + direction;
+  if (target < 0 || target >= slots.length) {
+    return slots;
+  }
+  const copy = [...slots];
+  const [moved] = copy.splice(index, 1);
+  copy.splice(target, 0, moved);
+  return normalizeSlots(copy);
 }
 
 function parseOptionalNumber(raw: string): number | null {
@@ -116,6 +118,8 @@ export function DogsAndHealthView() {
   const [editPlantPct, setEditPlantPct] = useState('8');
   const [editKcalOverride, setEditKcalOverride] = useState('');
   const [editSlots, setEditSlots] = useState<MealSlotRoutine[]>([]);
+  const [createSlotsError, setCreateSlotsError] = useState<string | null>(null);
+  const [editSlotsError, setEditSlotsError] = useState<string | null>(null);
   const [dietSavedFeedback, setDietSavedFeedback] = useState<string | null>(null);
 
   // Restrictions state
@@ -227,9 +231,82 @@ export function DogsAndHealthView() {
     return null;
   }
 
+  const formatSlotValidationError = (
+    slots: MealSlotRoutine[],
+    style: DietStyle,
+    macros?: {
+      musclePct?: number | null;
+      bonePct?: number | null;
+      liverPct?: number | null;
+      organPct?: number | null;
+      plantPct?: number | null;
+    },
+  ): string | null => {
+    const check = validateMealSlotRoutines(slots, style, macros);
+    if (check.valid) {
+      return null;
+    }
+    if (check.emptyNameIndices.length > 0 || check.emptyCategoryIndices.length > 0) {
+      return t('dogs.slotValidationEmpty');
+    }
+    const missingText = check.missingCategories.map((c) => t(`dogs.cat${c}`)).join(', ');
+    return t('dogs.slotValidationMissing', { missing: missingText });
+  };
+
+  const applyPresetToSlots = (
+    preset: MealRoutinePresetId,
+    style: DietStyle,
+    setter: React.Dispatch<React.SetStateAction<MealSlotRoutine[]>>,
+    clearErr: () => void,
+  ) => {
+    setter(buildMealRoutinePreset(preset, style, locale));
+    clearErr();
+  };
+
+  const addCustomSlot = (
+    style: DietStyle,
+    setter: React.Dispatch<React.SetStateAction<MealSlotRoutine[]>>,
+    clearErr: () => void,
+  ) => {
+    const visibleCats = getVisibleSlotCategories(style);
+    const defaultLabels =
+      locale === 'cs' ? ['Ráno', 'Odpoledne', 'Večer'] : ['Morning', 'Afternoon', 'Evening'];
+    setter((prev) =>
+      normalizeSlots([
+        ...prev,
+        {
+          slotNumber: prev.length + 1,
+          name: defaultLabels[prev.length] ?? `Slot ${prev.length + 1}`,
+          allowedCategories: prev.length === 0 ? visibleCats : ['MUSCLE_MEAT'],
+        },
+      ]),
+    );
+    clearErr();
+  };
+
   const handleCreateDog = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
+    const cleanedSlots = normalizeSlots(stripDisallowedSlotCategories(createSlots, dietStyle));
+    const slotError = formatSlotValidationError(
+      cleanedSlots,
+      dietStyle,
+      dietStyle === 'CUSTOM'
+        ? {
+            musclePct: parseOptionalNumber(customMusclePct),
+            bonePct: parseOptionalNumber(customBonePct),
+            liverPct: parseOptionalNumber(customLiverPct),
+            organPct: parseOptionalNumber(customSecretingOrganPct),
+            plantPct: parseOptionalNumber(customPlantPct),
+          }
+        : undefined,
+    );
+    if (slotError) {
+      setCreateSlotsError(slotError);
+      return;
+    }
+    setCreateSlotsError(null);
+
     const created = await repo.createDog(currentUser.id, {
       householdId: activeHouseholdId,
       name,
@@ -245,10 +322,10 @@ export function DogsAndHealthView() {
       activityLevel,
       bcs: Math.min(9, Math.max(1, Number(bcs) || 5)),
       mcs,
-      mealsPerDay: Math.max(1, createSlots.length || 2),
+      mealsPerDay: Math.max(1, cleanedSlots.length || 2),
       dietStyle,
       monoproteinSource: dietStyle === 'MONOPROTEIN' ? monoproteinSource : null,
-      mealSlotRoutines: normalizeSlots(createSlots),
+      mealSlotRoutines: cleanedSlots,
       customMusclePct: dietStyle === 'CUSTOM' ? parseOptionalNumber(customMusclePct) : null,
       customBonePct: dietStyle === 'CUSTOM' ? parseOptionalNumber(customBonePct) : null,
       customLiverPct: dietStyle === 'CUSTOM' ? parseOptionalNumber(customLiverPct) : null,
@@ -271,7 +348,27 @@ export function DogsAndHealthView() {
 
   const handleSaveActiveDietAndSlots = async () => {
     if (!activeDog) return;
-    const normalized = normalizeSlots(editSlots);
+    const normalized = normalizeSlots(stripDisallowedSlotCategories(editSlots, editDietStyle));
+    const slotError = formatSlotValidationError(
+      normalized,
+      editDietStyle,
+      editDietStyle === 'CUSTOM'
+        ? {
+            musclePct: parseOptionalNumber(editMusclePct),
+            bonePct: parseOptionalNumber(editBonePct),
+            liverPct: parseOptionalNumber(editLiverPct),
+            organPct: parseOptionalNumber(editOrganPct),
+            plantPct: parseOptionalNumber(editPlantPct),
+          }
+        : undefined,
+    );
+    if (slotError) {
+      setEditSlotsError(slotError);
+      setDietSavedFeedback(null);
+      return;
+    }
+    setEditSlotsError(null);
+
     await repo.updateDog(currentUser.id, activeDog.id, {
       dietStyle: editDietStyle,
       monoproteinSource: editDietStyle === 'MONOPROTEIN' ? editMonoSource : null,
@@ -286,6 +383,7 @@ export function DogsAndHealthView() {
       customDailyKcalOverride:
         editDietStyle === 'CUSTOM' ? parseOptionalNumber(editKcalOverride) : null,
     });
+    setEditSlots(normalized);
     setDietSavedFeedback(t('dogs.customDietSavedFeedback'));
   };
 
@@ -571,7 +669,12 @@ export function DogsAndHealthView() {
               <select
                 id="dog-diet-style"
                 value={dietStyle}
-                onChange={(e) => setDietStyle(e.target.value as DietStyle)}
+                onChange={(e) => {
+                  const nextStyle = e.target.value as DietStyle;
+                  setDietStyle(nextStyle);
+                  setCreateSlots((prev) => stripDisallowedSlotCategories(prev, nextStyle));
+                  setCreateSlotsError(null);
+                }}
                 className="aura-input"
               >
                 <option value="BARF_CLASSIC">{t('dogs.dietBARF_CLASSIC')}</option>
@@ -686,32 +789,53 @@ export function DogsAndHealthView() {
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setCreateSlots([])}
+                    onClick={() =>
+                      applyPresetToSlots('ONCE_DAILY', dietStyle, setCreateSlots, () =>
+                        setCreateSlotsError(null),
+                      )
+                    }
                     className="aura-btn-secondary px-2 py-1 text-xs"
                   >
-                    {t('dogs.slotTemplateStandard')}
+                    {t('dogs.slotPresetOnceDaily')}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setCreateSlots(MORNING_BONES_EVENING_MUSCLE_ROUTINE)}
+                    onClick={() =>
+                      applyPresetToSlots('TWICE_BONES_SIDES_MORNING', dietStyle, setCreateSlots, () =>
+                        setCreateSlotsError(null),
+                      )
+                    }
                     className="aura-btn-secondary px-2 py-1 text-xs"
                   >
-                    {t('dogs.slotTemplateMorningBones')}
+                    {t('dogs.slotPresetTwiceBonesSides')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyPresetToSlots('TWICE_BONES_OFFAL_MORNING', dietStyle, setCreateSlots, () =>
+                        setCreateSlotsError(null),
+                      )
+                    }
+                    className="aura-btn-secondary px-2 py-1 text-xs"
+                  >
+                    {t('dogs.slotPresetTwiceBonesOffal')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyPresetToSlots('THREE_TIMES_BALANCED', dietStyle, setCreateSlots, () =>
+                        setCreateSlotsError(null),
+                      )
+                    }
+                    className="aura-btn-secondary px-2 py-1 text-xs"
+                  >
+                    {t('dogs.slotPresetThreeTimes')}
                   </button>
                   {createSlots.length < 6 && (
                     <button
                       type="button"
                       onClick={() =>
-                        setCreateSlots((prev) =>
-                          normalizeSlots([
-                            ...prev,
-                            {
-                              slotNumber: prev.length + 1,
-                              name: `Slot ${prev.length + 1}`,
-                              allowedCategories: ['MUSCLE_MEAT'],
-                            },
-                          ]),
-                        )
+                        addCustomSlot(dietStyle, setCreateSlots, () => setCreateSlotsError(null))
                       }
                       className="aura-btn-secondary px-2 py-1 text-xs"
                     >
@@ -721,43 +845,72 @@ export function DogsAndHealthView() {
                   )}
                 </div>
               </div>
+              {dietStyle === 'PREY_80_10_10' && (
+                <p className="m-0 text-xs" style={{ color: 'var(--text-muted)' }}>
+                  {t('dogs.slotPreyPlantHiddenNote')}
+                </p>
+              )}
               {createSlots.map((slot, idx) => (
                 <div
                   key={`create-slot-${slot.slotNumber}`}
                   className="space-y-1.5 rounded-md border p-2"
                   style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
                 >
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     <input
                       type="text"
                       value={slot.name}
-                      onChange={(e) =>
+                      onChange={(e) => {
                         setCreateSlots((prev) =>
                           prev.map((s, i) => (i === idx ? { ...s, name: e.target.value } : s)),
-                        )
-                      }
+                        );
+                        setCreateSlotsError(null);
+                      }}
                       placeholder={t('dogs.slotNamePlaceholder')}
                       className="aura-input flex-1 py-1 text-xs"
                     />
                     <button
                       type="button"
+                      disabled={idx === 0}
+                      aria-label={t('dogs.moveSlotUpAria')}
+                      onClick={() => setCreateSlots((prev) => moveSlotItem(prev, idx, -1))}
+                      className="aura-btn-secondary px-1.5 py-1 text-xs disabled:opacity-40"
+                    >
+                      <ArrowUp size={13} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === createSlots.length - 1}
+                      aria-label={t('dogs.moveSlotDownAria')}
+                      onClick={() => setCreateSlots((prev) => moveSlotItem(prev, idx, 1))}
+                      className="aura-btn-secondary px-1.5 py-1 text-xs disabled:opacity-40"
+                    >
+                      <ArrowDown size={13} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
                       aria-label={t('dogs.removeSlotAria')}
-                      onClick={() =>
-                        setCreateSlots((prev) => normalizeSlots(prev.filter((_, i) => i !== idx)))
-                      }
+                      onClick={() => {
+                        setCreateSlots((prev) => normalizeSlots(prev.filter((_, i) => i !== idx)));
+                        setCreateSlotsError(null);
+                      }}
                       className="aura-btn-secondary px-2 py-1 text-xs"
                     >
                       <Trash2 size={14} aria-hidden="true" />
                     </button>
                   </div>
                   <div className="flex flex-wrap gap-1">
-                    {SLOT_CATEGORY_OPTIONS.map((cat) => {
+                    {getVisibleSlotCategories(dietStyle).map((cat) => {
                       const active = slot.allowedCategories.includes(cat);
                       return (
                         <button
                           key={cat}
                           type="button"
-                          onClick={() => toggleSlotCategory(setCreateSlots, idx, cat)}
+                          aria-pressed={active}
+                          onClick={() => {
+                            toggleSlotCategory(setCreateSlots, idx, cat);
+                            setCreateSlotsError(null);
+                          }}
                           className="cursor-pointer rounded border px-2 py-0.5 text-xs"
                           style={{
                             borderColor: active ? '#0A5E4E' : 'var(--border-subtle)',
@@ -772,6 +925,11 @@ export function DogsAndHealthView() {
                   </div>
                 </div>
               ))}
+              {createSlotsError && (
+                <p className="m-0 text-xs font-medium" style={{ color: 'var(--text-danger)' }} role="alert">
+                  {createSlotsError}
+                </p>
+              )}
             </div>
 
             {dietStyle === 'MONOPROTEIN' && (
@@ -881,7 +1039,12 @@ export function DogsAndHealthView() {
                   <select
                     aria-label={t('dogs.dietStyleLabel')}
                     value={editDietStyle}
-                    onChange={(e) => setEditDietStyle(e.target.value as DietStyle)}
+                    onChange={(e) => {
+                      const nextStyle = e.target.value as DietStyle;
+                      setEditDietStyle(nextStyle);
+                      setEditSlots((prev) => stripDisallowedSlotCategories(prev, nextStyle));
+                      setEditSlotsError(null);
+                    }}
                     className="aura-input text-xs"
                   >
                     <option value="BARF_CLASSIC">{t('dogs.dietBARF_CLASSIC')}</option>
@@ -1008,31 +1171,63 @@ export function DogsAndHealthView() {
                     <div className="flex flex-wrap gap-1">
                       <button
                         type="button"
-                        onClick={() => setEditSlots([])}
+                        onClick={() =>
+                          applyPresetToSlots('ONCE_DAILY', editDietStyle, setEditSlots, () =>
+                            setEditSlotsError(null),
+                          )
+                        }
                         className="aura-btn-secondary px-2 py-1 text-xs"
                       >
-                        {t('dogs.slotTemplateStandard')}
+                        {t('dogs.slotPresetOnceDaily')}
                       </button>
                       <button
                         type="button"
-                        onClick={() => setEditSlots(MORNING_BONES_EVENING_MUSCLE_ROUTINE)}
+                        onClick={() =>
+                          applyPresetToSlots(
+                            'TWICE_BONES_SIDES_MORNING',
+                            editDietStyle,
+                            setEditSlots,
+                            () => setEditSlotsError(null),
+                          )
+                        }
                         className="aura-btn-secondary px-2 py-1 text-xs"
                       >
-                        {t('dogs.slotTemplateMorningBones')}
+                        {t('dogs.slotPresetTwiceBonesSides')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applyPresetToSlots(
+                            'TWICE_BONES_OFFAL_MORNING',
+                            editDietStyle,
+                            setEditSlots,
+                            () => setEditSlotsError(null),
+                          )
+                        }
+                        className="aura-btn-secondary px-2 py-1 text-xs"
+                      >
+                        {t('dogs.slotPresetTwiceBonesOffal')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applyPresetToSlots(
+                            'THREE_TIMES_BALANCED',
+                            editDietStyle,
+                            setEditSlots,
+                            () => setEditSlotsError(null),
+                          )
+                        }
+                        className="aura-btn-secondary px-2 py-1 text-xs"
+                      >
+                        {t('dogs.slotPresetThreeTimes')}
                       </button>
                       {editSlots.length < 6 && (
                         <button
                           type="button"
                           onClick={() =>
-                            setEditSlots((prev) =>
-                              normalizeSlots([
-                                ...prev,
-                                {
-                                  slotNumber: prev.length + 1,
-                                  name: `Slot ${prev.length + 1}`,
-                                  allowedCategories: ['MUSCLE_MEAT'],
-                                },
-                              ]),
+                            addCustomSlot(editDietStyle, setEditSlots, () =>
+                              setEditSlotsError(null),
                             )
                           }
                           className="aura-btn-secondary px-2 py-1 text-xs"
@@ -1043,43 +1238,72 @@ export function DogsAndHealthView() {
                       )}
                     </div>
                   </div>
+                  {editDietStyle === 'PREY_80_10_10' && (
+                    <p className="m-0 text-xs" style={{ color: 'var(--text-muted)' }}>
+                      {t('dogs.slotPreyPlantHiddenNote')}
+                    </p>
+                  )}
                   {editSlots.map((slot, idx) => (
                     <div
                       key={`edit-slot-${slot.slotNumber}`}
                       className="space-y-1.5 rounded-md border p-2"
                       style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
                     >
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
                         <input
                           type="text"
                           value={slot.name}
-                          onChange={(e) =>
+                          onChange={(e) => {
                             setEditSlots((prev) =>
                               prev.map((s, i) => (i === idx ? { ...s, name: e.target.value } : s)),
-                            )
-                          }
+                            );
+                            setEditSlotsError(null);
+                          }}
                           placeholder={t('dogs.slotNamePlaceholder')}
                           className="aura-input flex-1 py-1 text-xs"
                         />
                         <button
                           type="button"
+                          disabled={idx === 0}
+                          aria-label={t('dogs.moveSlotUpAria')}
+                          onClick={() => setEditSlots((prev) => moveSlotItem(prev, idx, -1))}
+                          className="aura-btn-secondary px-1.5 py-1 text-xs disabled:opacity-40"
+                        >
+                          <ArrowUp size={13} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === editSlots.length - 1}
+                          aria-label={t('dogs.moveSlotDownAria')}
+                          onClick={() => setEditSlots((prev) => moveSlotItem(prev, idx, 1))}
+                          className="aura-btn-secondary px-1.5 py-1 text-xs disabled:opacity-40"
+                        >
+                          <ArrowDown size={13} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
                           aria-label={t('dogs.removeSlotAria')}
-                          onClick={() =>
-                            setEditSlots((prev) => normalizeSlots(prev.filter((_, i) => i !== idx)))
-                          }
+                          onClick={() => {
+                            setEditSlots((prev) => normalizeSlots(prev.filter((_, i) => i !== idx)));
+                            setEditSlotsError(null);
+                          }}
                           className="aura-btn-secondary px-2 py-1 text-xs"
                         >
                           <Trash2 size={14} aria-hidden="true" />
                         </button>
                       </div>
                       <div className="flex flex-wrap gap-1">
-                        {SLOT_CATEGORY_OPTIONS.map((cat) => {
+                        {getVisibleSlotCategories(editDietStyle).map((cat) => {
                           const active = slot.allowedCategories.includes(cat);
                           return (
                             <button
                               key={cat}
                               type="button"
-                              onClick={() => toggleSlotCategory(setEditSlots, idx, cat)}
+                              aria-pressed={active}
+                              onClick={() => {
+                                toggleSlotCategory(setEditSlots, idx, cat);
+                                setEditSlotsError(null);
+                              }}
                               className="cursor-pointer rounded border px-2 py-0.5 text-xs"
                               style={{
                                 borderColor: active ? '#0A5E4E' : 'var(--border-subtle)',
@@ -1094,6 +1318,11 @@ export function DogsAndHealthView() {
                       </div>
                     </div>
                   ))}
+                  {editSlotsError && (
+                    <p className="m-0 text-xs font-medium" style={{ color: 'var(--text-danger)' }} role="alert">
+                      {editSlotsError}
+                    </p>
+                  )}
                 </div>
 
                 <button
