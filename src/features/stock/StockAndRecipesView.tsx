@@ -1,18 +1,19 @@
 // We track Freezer, Fridge, and Pantry packs by soonest expiry (FEFO) and build versioned freezer batches.
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlertTriangle, ChefHat, PackagePlus, Snowflake, Trash2 } from 'lucide-react';
+import { AlertTriangle, ChefHat, MinusCircle, PackagePlus, Snowflake, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { useAppContext } from '../../context/AppContext';
 import { calculateDogNutritionalNeeds } from '../../domain/dogNeeds';
 import { computeAvailableStockGrams } from '../../domain/ilpSolver';
 import { evaluateStockAlerts, sortLotsFefo } from '../../domain/recipeBatching';
-import type { RecipeLine, StorageLocationType } from '../../types/domain';
+import { StockAdjustmentInputSchema } from '../../validation/schemas';
+import type { RecipeLine, StockLot, StorageLocationType } from '../../types/domain';
 
 export function StockAndRecipesView() {
   const { t } = useTranslation();
-  const { db, repo, currentUser, activeHouseholdId, dogs, locale } = useAppContext();
+  const { db, repo, currentUser, activeHouseholdId, activeHouseholdRole, dogs, locale } = useAppContext();
 
   const [locationFilter, setLocationFilter] = useState<'ALL' | StorageLocationType>('ALL');
   const [stockSourceKey, setStockSourceKey] = useState('INGREDIENT:ing-beef-chuck');
@@ -44,6 +45,12 @@ export function StockAndRecipesView() {
   const [batchError, setBatchError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editingRecipeId, setEditingRecipeId] = useState('');
+  const [deductingLotId, setDeductingLotId] = useState<string | null>(null);
+  const [deductAmountInput, setDeductAmountInput] = useState('');
+  const [removingLotId, setRemovingLotId] = useState<string | null>(null);
+  const [stockActionFeedback, setStockActionFeedback] = useState<string | null>(null);
+  const [stockActionError, setStockActionError] = useState<string | null>(null);
+  const [stockActionBusy, setStockActionBusy] = useState(false);
 
   const ingredients = useLiveQuery(() => db.ingredients.toArray(), [db]) ?? [];
   const catalogItems =
@@ -130,6 +137,76 @@ export function StockAndRecipesView() {
   if (!activeHouseholdId || !currentUser) {
     return null;
   }
+
+  const canWriteStock =
+    activeHouseholdRole === 'OWNER' ||
+    activeHouseholdRole === 'ADMIN' ||
+    activeHouseholdRole === 'MEMBER';
+
+  const getLotReservationStats = (lotId: string) => {
+    const locks = activeReservations.filter((r) => r.stockLotId === lotId);
+    const reservedGrams = Math.round(locks.reduce((sum, r) => sum + r.reservedGrams, 0) * 10) / 10;
+    const mealCount = new Set(locks.map((r) => r.plannedMealId ?? r.id)).size;
+    return { reservedGrams, mealCount };
+  };
+
+  const handleConfirmDeduct = async (lot: StockLot) => {
+    if (stockActionBusy) return;
+    const parsedNum = Number(deductAmountInput);
+    const parsed = StockAdjustmentInputSchema.safeParse({
+      stockLotId: lot.id,
+      deductGrams: parsedNum,
+    });
+    if (!parsed.success) {
+      setStockActionError(t('stock.deductInvalidError'));
+      return;
+    }
+    if (parsed.data.deductGrams > lot.remainingGrams) {
+      setStockActionError(t('stock.deductExceedsMaxError', { max: lot.remainingGrams }));
+      return;
+    }
+
+    setStockActionBusy(true);
+    setStockActionError(null);
+    try {
+      const res = await repo.adjustStockLotGrams(currentUser.id, {
+        householdId: activeHouseholdId,
+        stockLotId: lot.id,
+        deductGrams: parsed.data.deductGrams,
+      });
+      setDeductingLotId(null);
+      setDeductAmountInput('');
+      setStockActionFeedback(
+        t('stock.deductSavedFeedback', {
+          label: lot.label,
+          grams: parsed.data.deductGrams,
+          remaining: res.lot.remainingGrams,
+        }),
+      );
+    } catch (err) {
+      setStockActionError(err instanceof Error ? err.message : t('stock.deductInvalidError'));
+    } finally {
+      setStockActionBusy(false);
+    }
+  };
+
+  const handleConfirmRemoveLot = async (lot: StockLot) => {
+    if (stockActionBusy) return;
+    setStockActionBusy(true);
+    setStockActionError(null);
+    try {
+      await repo.removeStockLot(currentUser.id, {
+        householdId: activeHouseholdId,
+        stockLotId: lot.id,
+      });
+      setRemovingLotId(null);
+      setStockActionFeedback(t('stock.removeLotSavedFeedback', { label: lot.label }));
+    } catch (err) {
+      setStockActionError(err instanceof Error ? err.message : t('stock.deductInvalidError'));
+    } finally {
+      setStockActionBusy(false);
+    }
+  };
 
   const handleAddStock = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -289,40 +366,230 @@ export function StockAndRecipesView() {
             </div>
           </div>
 
+          {stockActionFeedback && (
+            <div
+              role="status"
+              className="mb-3 rounded-lg border px-3 py-2 text-xs font-medium"
+              style={{ borderColor: 'var(--aura-phthalo)', backgroundColor: 'var(--bg-elevated)' }}
+            >
+              {stockActionFeedback}
+            </div>
+          )}
+
+          {stockActionError && (
+            <div
+              role="alert"
+              className="mb-3 rounded-lg border px-3 py-2 text-xs font-medium"
+              style={{ borderColor: 'var(--text-danger)', color: 'var(--text-danger)' }}
+            >
+              {stockActionError}
+            </div>
+          )}
+
           {sortedFilteredLots.length === 0 ? (
             <p className="m-0 text-sm" style={{ color: 'var(--text-muted)' }}>
               {t('stock.noStock')}
             </p>
           ) : (
             <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {sortedFilteredLots.map((lot) => (
-                <div key={lot.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-                  <div>
-                    <div className="font-semibold text-sm">{lot.label}</div>
-                    <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                      {t(`stock.${lot.locationType}`)} | {t('stock.batchCodeLabel')}: {lot.batchCode} |{' '}
-                      {t('stock.expiresAtLabel')}: {lot.expiresAt.slice(0, 10)}
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <div className="font-display tabular-nums text-base font-bold">
-                      {lot.remainingGrams} g
-                    </div>
-                    <div className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                      {lot.remainingPortions} / {lot.initialPortions} {t('stock.portionsUnit')}
-                    </div>
-                    {(() => {
-                      const avail = computeAvailableStockGrams(lot, activeReservations);
-                      const reserved = Math.max(0, Math.round((lot.remainingGrams - avail) * 10) / 10);
-                      return reserved > 0 ? (
-                        <div className="text-xs font-semibold tabular-nums" style={{ color: 'var(--text-accent)' }}>
-                          {t('stock.availableVsReserved', { available: avail, reserved })}
+              {sortedFilteredLots.map((lot) => {
+                const avail = computeAvailableStockGrams(lot, activeReservations);
+                const { reservedGrams, mealCount } = getLotReservationStats(lot.id);
+                const isDeducting = deductingLotId === lot.id;
+                const isRemoving = removingLotId === lot.id;
+                const parsedDeduct = Number(deductAmountInput);
+                const previewRemaining =
+                  Number.isFinite(parsedDeduct) && parsedDeduct > 0
+                    ? Math.max(0, Math.round((lot.remainingGrams - parsedDeduct) * 10) / 10)
+                    : lot.remainingGrams;
+                const deductImpactsLocks =
+                  reservedGrams > 0 && previewRemaining < reservedGrams;
+
+                return (
+                  <div key={lot.id} className="space-y-2 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-sm">{lot.label}</div>
+                        <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                          {t(`stock.${lot.locationType}`)} | {t('stock.batchCodeLabel')}: {lot.batchCode} |{' '}
+                          {t('stock.expiresAtLabel')}: {lot.expiresAt.slice(0, 10)}
                         </div>
-                      ) : null;
-                    })()}
+                      </div>
+                      <div className="text-right">
+                        <div className="font-display tabular-nums text-base font-bold">
+                          {lot.remainingGrams} g
+                        </div>
+                        <div className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                          {lot.remainingPortions} / {lot.initialPortions} {t('stock.portionsUnit')}
+                        </div>
+                        {reservedGrams > 0 && (
+                          <div className="text-xs font-semibold tabular-nums" style={{ color: 'var(--text-accent)' }}>
+                            {t('stock.availableVsReserved', { available: avail, reserved: reservedGrams })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {canWriteStock && (
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStockActionError(null);
+                            setRemovingLotId(null);
+                            if (isDeducting) {
+                              setDeductingLotId(null);
+                            } else {
+                              setDeductingLotId(lot.id);
+                              setDeductAmountInput('');
+                            }
+                          }}
+                          className="aura-btn-secondary text-xs"
+                        >
+                          <MinusCircle size={14} aria-hidden="true" />
+                          <span>{t('stock.deductGramsCta')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStockActionError(null);
+                            setDeductingLotId(null);
+                            setRemovingLotId(isRemoving ? null : lot.id);
+                          }}
+                          className="aura-btn-secondary text-xs"
+                          style={{ color: 'var(--text-danger)' }}
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
+                          <span>{t('stock.removeLotCta')}</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {isDeducting && canWriteStock && (
+                      <div
+                        className="space-y-2 rounded-lg border p-3"
+                        style={{
+                          borderColor: 'var(--border-subtle)',
+                          backgroundColor: 'var(--bg-elevated)',
+                        }}
+                      >
+                        <div className="flex flex-wrap items-end gap-2">
+                          <div className="min-w-[160px] flex-1">
+                            <label htmlFor={`deduct-grams-${lot.id}`} className="text-xs font-medium">
+                              {t('stock.deductGramsLabel')}
+                            </label>
+                            <input
+                              id={`deduct-grams-${lot.id}`}
+                              type="number"
+                              min={1}
+                              max={lot.remainingGrams}
+                              step="any"
+                              value={deductAmountInput}
+                              onChange={(e) => {
+                                setDeductAmountInput(e.target.value);
+                                setStockActionError(null);
+                              }}
+                              className="aura-input mt-1 text-xs tabular-nums"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            disabled={stockActionBusy}
+                            onClick={() => void handleConfirmDeduct(lot)}
+                            className="aura-btn-primary text-xs"
+                          >
+                            {t('stock.confirmDeductCta')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeductingLotId(null);
+                              setDeductAmountInput('');
+                              setStockActionError(null);
+                            }}
+                            className="aura-btn-secondary text-xs"
+                          >
+                            {t('app.cancel')}
+                          </button>
+                        </div>
+                        <p className="m-0 text-xs tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                          {t('stock.newRemainingPreview', { remaining: previewRemaining })}
+                        </p>
+                        {deductImpactsLocks && (
+                          <div
+                            role="alert"
+                            className="flex items-start gap-2 rounded-md border p-2 text-xs font-medium"
+                            style={{
+                              borderColor: 'var(--safety-verify-bg)',
+                              backgroundColor: 'var(--bg-surface)',
+                            }}
+                          >
+                            <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+                            <span>
+                              {t('stock.reservationWarning', {
+                                reserved: reservedGrams,
+                                meals: mealCount,
+                              })}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {isRemoving && canWriteStock && (
+                      <div
+                        className="space-y-2 rounded-lg border p-3"
+                        style={{
+                          borderColor: 'var(--text-danger)',
+                          backgroundColor: 'var(--bg-elevated)',
+                        }}
+                      >
+                        <p className="m-0 text-xs font-semibold">
+                          {t('stock.removeLotConfirmPrompt')}
+                        </p>
+                        {reservedGrams > 0 && (
+                          <div
+                            role="alert"
+                            className="flex items-start gap-2 rounded-md border p-2 text-xs font-medium"
+                            style={{
+                              borderColor: 'var(--safety-verify-bg)',
+                              backgroundColor: 'var(--bg-surface)',
+                            }}
+                          >
+                            <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+                            <span>
+                              {t('stock.reservationWarning', {
+                                reserved: reservedGrams,
+                                meals: mealCount,
+                              })}
+                            </span>
+                          </div>
+                        )}
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={stockActionBusy}
+                            onClick={() => void handleConfirmRemoveLot(lot)}
+                            className="aura-btn-primary text-xs"
+                          >
+                            {t('stock.confirmRemoveLotCta')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRemovingLotId(null);
+                              setStockActionError(null);
+                            }}
+                            className="aura-btn-secondary text-xs"
+                          >
+                            {t('app.cancel')}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>

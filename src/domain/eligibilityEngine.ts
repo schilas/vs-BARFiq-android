@@ -27,16 +27,27 @@ export interface EligibilityCatalogContext {
 }
 
 // We keep a strict watchlist of vague label phrases that hide true animal sources.
-const GENERIC_DECLARATION_PATTERNS: RegExp[] = [
+const GENERIC_DERIVATIVE_PATTERNS: RegExp[] = [
   /animal\s+deriv/i,
   /meat\s+and\s+animal/i,
   /by-?products?/i,
   /zivocisn[ey]\s+deriv/i,
   /vyrobky\s+zivocisneho\s+puvodu/i,
   /vedlejsi\s+produkty/i,
+];
+
+const GENERIC_DECLARATION_PATTERNS: RegExp[] = [
+  ...GENERIC_DERIVATIVE_PATTERNS,
   /neurcen/i,
   /unspecified/i,
 ];
+
+export type CannotVerifyReasonCode =
+  | 'MISSING_COMPOSITION_LINES'
+  | 'GENERIC_DERIVATIVES'
+  | 'UNSPECIFIED_SPECIES'
+  | 'UNMAPPED_INGREDIENT'
+  | 'INCOMPLETE_RATIOS';
 
 const HARD_RESTRICTION_TYPES: Set<RestrictionType> = new Set([
   'CONFIRMED_ALLERGY',
@@ -320,6 +331,47 @@ export function evaluatePlansAfterRestrictionChange(
     flaggedMealIds,
     reasonsByMealId,
   };
+}
+
+// We translate an unverifiable safety verdict into one clear, plain-language reason
+// so owners immediately understand why a community-verified listing still cannot be auto-planned.
+export function getCannotVerifyReason(
+  catalogItemId: string,
+  verdict: EligibilityResult,
+  ctx: EligibilityCatalogContext,
+): CannotVerifyReasonCode | null {
+  if (verdict.status !== 'CANNOT_VERIFY') {
+    return null;
+  }
+
+  const item = ctx.catalogItemsById[catalogItemId];
+  const comp = item ? ctx.compositionVersionsById[item.activeCompositionVersionId] : undefined;
+  if (!comp || comp.lines.length === 0) {
+    return 'MISSING_COMPOSITION_LINES';
+  }
+
+  const genericLines = comp.lines.filter(
+    (line) => line.hasGenericDeclaration || hasGenericLabelText(line.rawLabelText),
+  );
+  if (
+    genericLines.length > 0 ||
+    verdict.conflicts.some((conflict) => conflict.reasonCode === 'GENERIC_DECLARATION')
+  ) {
+    const hasDerivativeWording = genericLines.some((line) => {
+      const normalized = line.rawLabelText
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim();
+      return GENERIC_DERIVATIVE_PATTERNS.some((pattern) => pattern.test(normalized));
+    });
+    return hasDerivativeWording ? 'GENERIC_DERIVATIVES' : 'UNSPECIFIED_SPECIES';
+  }
+
+  if (verdict.conflicts.some((conflict) => conflict.reasonCode === 'UNMAPPED_INGREDIENT')) {
+    return 'UNMAPPED_INGREDIENT';
+  }
+
+  return 'INCOMPLETE_RATIOS';
 }
 
 export type CommunitySafetySeverity = 'SAFE' | 'PREFERENCE_WARN' | 'SEVERE_LOCK';

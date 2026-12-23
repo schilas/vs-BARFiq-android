@@ -30,6 +30,10 @@ const approveSeededCatalogMigrationSql = readFileSync(
   resolve(process.cwd(), 'supabase/migrations/20261223000001_approve_initial_seeded_catalog.sql'),
   'utf8',
 );
+const fixVenisonCanMigrationSql = readFileSync(
+  resolve(process.cwd(), 'supabase/migrations/20261223000002_fix_venison_can_verifiability.sql'),
+  'utf8',
+);
 const seedSql = readFileSync(resolve(process.cwd(), 'supabase/seed.sql'), 'utf8');
 
 describe('Supabase PostgreSQL 17 schema, triggers, and RLS verification', () => {
@@ -73,6 +77,24 @@ describe('Supabase PostgreSQL 17 schema, triggers, and RLS verification', () => 
 
     await pg.exec(approveSeededCatalogMigrationSql);
     await pg.exec(approveSeededCatalogMigrationSql);
+    await pg.exec(fixVenisonCanMigrationSql);
+    await pg.exec(fixVenisonCanMigrationSql);
+
+    const venisonFixCheck = await pg.query<{
+      is_unverifiable: boolean;
+      has_complete_version: boolean;
+    }>(`
+      select
+        ci.is_unverifiable,
+        exists (
+          select 1 from public.product_composition_versions pcv
+          where pcv.catalog_item_id = ci.id and pcv.is_composition_complete = true
+        ) as has_complete_version
+      from public.catalog_items ci
+      where ci.slug = 'cat-imp-konzerva-zverina-100';
+    `);
+    expect(venisonFixCheck.rows[0].is_unverifiable).toBe(false);
+    expect(venisonFixCheck.rows[0].has_complete_version).toBe(true);
 
     const approvalCheck = await pg.query<{
       unverified_seeded_ingredients: string;

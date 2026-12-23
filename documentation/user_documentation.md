@@ -119,7 +119,15 @@ Open **Katalog a účet** (Catalog & Account).
 2. Check **Obsahuje obecné živočišné deriváty** if the label uses vague declarations so the safety engine marks it `NELZE OVĚŘIT`.
 3. Submitted products go live immediately with the **Čeká na schválení** (`PENDING_REVIEW`) badge.
 4. Products promote automatically to **Ověřený komunitní údaj** (`VERIFIED`) once 3 independent users confirm accuracy (self-confirmations are blocked) or a system administrator approves them.
-5. Anyone can flag inaccuracies with **Nahlásit chybu**. Product authors and system administrators can publish immutable composition updates (**Nová verze složení (v+1)**) without altering past feeding logs, and system administrators can merge duplicates (**Sloučit duplikát**) into a canonical catalog item.
+5. **Community Commercial Products** starts collapsed behind the **Zobrazit komunitní produkty (N)** toggle button to keep the page focused. When expanded, any item carrying a `NELZE OVĚŘIT` (`CANNOT_VERIFY`) badge displays a concise 1-line explanation (for example, generic animal derivatives, unspecified meat/vegetable species, unmapped ingredients, or missing exact percentages) so you can immediately distinguish listing verification from full allergen verifiability.
+6. Anyone can flag inaccuracies with **Nahlásit chybu**. Product authors and system administrators can publish immutable composition updates (**Nová verze složení (v+1)**) without altering past feeding logs, and system administrators can merge duplicates (**Sloučit duplikát**) into a canonical catalog item.
+
+### Adjusting or Removing Stock Lots in Zásoby
+
+- Open **Zásoby** to view active Freezer, Fridge, and Pantry lots sorted by soonest expiry (FEFO).
+- Click **Odečíst gramy** (`Deduct grams`) on any lot to subtract grams used, spoiled, or discarded outside meal logging; the form validates the amount against remaining stock and previews the new balance.
+- Click **Odebrat ze skladu** (`Remove from stock`) to remove an entire lot through a two-step confirmation panel.
+- If the deduction or removal affects active meal-plan reservations, BARFiq displays an explicit warning listing the affected reserved grams and planned meals before you confirm. Confirming atomically releases affected active reservations and flags impacted future meal plans as **Vyžaduje revizi** (`NEEDS_REVIEW`), while keeping past feeding history and consumed records untouched.
 
 ### Browsing Community Recipes with Dynamic Safety Locks
 
@@ -150,3 +158,4 @@ Open **Katalog a účet** (Catalog & Account).
 | 1.3.0 | 2026-12-22 | Vojtech Sildberger | Documented Wave 1-4 audit UX & accessibility upgrades: auto-synced searchable food pickers, two-step confirmations for destructive/safety actions, removable recipe builder lines, honest password-reset validation, live Sync status notices, and WCAG 2.2 AA Light/Dark contrast & keyboard focus |
 | 1.4.0 | 2026-12-22 | Vojtech Sildberger | Documented strict stock-only meal planning, two-step Delete Day and Delete Plan controls, category-matched in-stock ingredient swap/gram adjustment, and live daily/plan nutrition summaries |
 | 1.5.0 | 2026-12-23 | Vojtech Sildberger | Documented collapsible Diary entry form with active meal-plan portion picker, quick 1x/2x/3x daily portion splitting presets and custom slot validation, all initial seeded foods approved by default, and removal of frontend Supabase config controls |
+| 1.6.0 | 2026-12-23 | Vojtech Sildberger | Documented collapsible Community Commercial Products list, 1-line `NELZE OVĚŘIT` safety clarity explanations, and Stock lot partial gram deduction & two-step full removal with active reservation warnings |

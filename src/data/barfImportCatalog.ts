@@ -809,10 +809,10 @@ const IMPORT_SPECS: ImportCatalogSpec[] = [
     brand: 'Papa Don / RAK-Brno',
     nameCs: 'Konzerva Zvěřina 100% maso',
     nameEn: 'Canned 100% Venison Chunks',
-    descriptionCs: '100 % kousky zvěřiny v konzervě (přesný podíl svaloviny/šlach neuveden).',
+    descriptionCs: '100 % kousky zvěřiny v konzervě.',
     descriptionEn: '100% venison meat chunks in can.',
     itemType: 'CANNED',
-    isCompositionComplete: false,
+    isCompositionComplete: true,
     functionalTags: [],
     lines: [
       { ingredientId: 'ing-venison-muscle', rawLabelText: 'Zvěřina 100 %', percentage: 100 },

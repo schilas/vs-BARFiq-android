@@ -91,6 +91,13 @@ export const BatchProductionInputSchema = z.object({
   expiresAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 });
 
+// We check manual stock gram deductions so zero, negative, or absurd weights never corrupt freezer totals.
+export const StockAdjustmentInputSchema = z.object({
+  stockLotId: z.string().min(1, 'Vyberte skladovou šarži'),
+  deductGrams: z.number().positive('Odečítané množství musí být větší než 0 g').max(100000),
+  idempotencyKey: z.string().trim().min(1).max(160).optional(),
+});
+
 // We allow only safe photo formats and cap raw camera uploads before compression runs.
 export const HealthEventInputSchema = z.object({
   eventType: z.enum(['STOOL', 'SYMPTOM', 'MEDICATION', 'VACCINATION', 'VET_VISIT']),

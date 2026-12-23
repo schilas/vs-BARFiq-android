@@ -155,6 +155,22 @@ export function createSupabaseSyncTransport(client: SupabaseClient): SyncTranspo
     }
 
     const serialized = serializePayloadForPostgres(payload, item.entityTable);
+    // Reservations are created server-side via reserve_stock_for_plan (server UUID + unique lock_token),
+    // so status/gram updates match on lock_token instead of client id to avoid unique-key conflicts.
+    if (item.entityTable === 'stock_reservations' && typeof serialized.lock_token === 'string') {
+      const { error } = await client
+        .from('stock_reservations')
+        .update({
+          status: serialized.status,
+          reserved_grams: serialized.reserved_grams,
+        })
+        .eq('lock_token', serialized.lock_token);
+      if (error) {
+        throw new Error(error.message);
+      }
+      return;
+    }
+
     const { error } = await client.from(item.entityTable).upsert(serialized);
     if (error) {
       throw new Error(error.message);

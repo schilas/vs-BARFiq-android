@@ -138,8 +138,16 @@ describe('BARFiq end-to-end Czech UI flows', () => {
     expect(screen.getByText(/Vrstva 2: Funkční a bioaktivní látky/i)).toBeInTheDocument();
     expect(screen.getAllByText(/neznámé/i).length).toBeGreaterThan(0);
 
-    // 5. DoD #6 + v2.2 Community Safety Filtering: verify unsafe poultry recipe is hidden by default and locked behind severe warning when revealed.
+    // 5. DoD #6 + v2.2 Community Safety Filtering: verify catalog list starts collapsed, expands cleanly,
+    // and unsafe poultry recipe is hidden by default and locked behind severe warning when revealed.
     await user.click(within(desktopNav).getByRole('button', { name: 'Katalog a účet' }));
+    const catalogToggleBtn = await screen.findByRole(
+      'button',
+      { name: /Zobrazit komunitní produkty/i },
+      { timeout: 5000 },
+    );
+    expect(catalogToggleBtn).toHaveAttribute('aria-expanded', 'false');
+    await user.click(catalogToggleBtn);
     // Pre-seeded incomplete derivatives product must display NELZE OVĚŘIT.
     expect((await screen.findAllByText('NELZE OVĚŘIT', undefined, { timeout: 5000 })).length).toBeGreaterThan(0);
 

@@ -75,6 +75,7 @@ import {
   type WeightRecord,
 } from '../types/domain';
 import { barfiqDb, type BarfiqDatabase } from './barfiqDb';
+import { StockAdjustmentInputSchema } from '../validation/schemas';
 
 let syncQueueOrderSeq = 0;
 
@@ -842,6 +843,249 @@ export class BarfiqRepository {
     );
 
     return lot;
+  }
+
+  // We subtract grams from an existing stock lot in one atomic vault transaction,
+  // releasing any excess ACTIVE reservations and flagging affected future meal plans for review
+  // while leaving historical feeding snapshots and CONSUMED locks completely untouched.
+  async adjustStockLotGrams(
+    actorUserId: string,
+    input: {
+      householdId: string;
+      stockLotId: string;
+      deductGrams: number;
+      idempotencyKey?: string;
+    },
+  ): Promise<{
+    lot: StockLot;
+    transaction: StockTransaction;
+    releasedReservationCount: number;
+    flaggedPlanIds: string[];
+    wasDuplicateReplay: boolean;
+  }> {
+    await this.requireLegalConsent(actorUserId);
+    await this.requireHouseholdRole(input.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const parsed = StockAdjustmentInputSchema.safeParse({
+      stockLotId: input.stockLotId,
+      deductGrams: input.deductGrams,
+      idempotencyKey: input.idempotencyKey,
+    });
+    if (!parsed.success) {
+      throw new Error(parsed.error.issues[0]?.message ?? 'Neplatné množství k odečtení.');
+    }
+
+    const deductGrams = Math.round(parsed.data.deductGrams * 10) / 10;
+    const txKey =
+      parsed.data.idempotencyKey ??
+      `adjust:${input.stockLotId}:${deductGrams}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`;
+
+    let updatedLot!: StockLot;
+    let recordedTx!: StockTransaction;
+    let releasedReservationCount = 0;
+    const flaggedPlanSet = new Set<string>();
+    let wasDuplicateReplay = false;
+
+    await this.db.transaction(
+      'rw',
+      [
+        this.db.stockLots,
+        this.db.stockTransactions,
+        this.db.stockReservations,
+        this.db.mealPlans,
+        this.db.plannedMeals,
+        this.db.syncQueue,
+      ],
+      async () => {
+        const existingTx = await this.db.stockTransactions
+          .where('idempotencyKey')
+          .equals(txKey)
+          .first();
+        const lot = await this.db.stockLots.get(input.stockLotId);
+        if (!lot || lot.householdId !== input.householdId) {
+          throw new Error('Skladová šarže nebyla nalezena.');
+        }
+
+        if (existingTx) {
+          updatedLot = lot;
+          recordedTx = existingTx;
+          wasDuplicateReplay = true;
+          return;
+        }
+
+        if (deductGrams > lot.remainingGrams + 1e-6) {
+          throw new Error(
+            `Nelze odečíst ${deductGrams} g; ve skladu zbývá pouze ${lot.remainingGrams} g.`,
+          );
+        }
+
+        const ts = nowIso();
+        const todayIso = ts.slice(0, 10);
+        const nextRemainingGrams = Math.max(
+          0,
+          Math.round((lot.remainingGrams - deductGrams) * 10) / 10,
+        );
+        const gramsPerPortion = lot.initialGrams / Math.max(1, lot.initialPortions);
+        const nextRemainingPortions =
+          nextRemainingGrams <= 0
+            ? 0
+            : Math.max(1, Math.round(nextRemainingGrams / Math.max(1, gramsPerPortion)));
+        const portionsRemoved = Math.max(0, lot.remainingPortions - nextRemainingPortions);
+
+        recordedTx = {
+          id: makeId('stx'),
+          householdId: lot.householdId,
+          stockLotId: lot.id,
+          idempotencyKey: txKey,
+          transactionType: 'ADJUSTMENT',
+          deltaGrams: -deductGrams,
+          deltaPortions: -portionsRemoved,
+          feedingEventId: null,
+          createdByUserId: actorUserId,
+          createdAt: ts,
+          syncStatus: 'PENDING_UPLOAD',
+        };
+
+        updatedLot = {
+          ...lot,
+          remainingGrams: nextRemainingGrams,
+          remainingPortions: nextRemainingPortions,
+          version: lot.version + 1,
+          updatedAt: ts,
+          syncStatus: 'PENDING_UPLOAD',
+        };
+
+        await this.db.stockLots.put(updatedLot);
+        await this.db.stockTransactions.add(recordedTx);
+        await this.enqueueSync('stock_lots', updatedLot.id, 'UPSERT', updatedLot);
+        await this.enqueueSync(
+          'stock_transactions',
+          recordedTx.id,
+          'UPSERT',
+          recordedTx,
+          recordedTx.idempotencyKey,
+        );
+
+        // Check ACTIVE reservations on this lot and release any that exceed the new remaining weight.
+        const activeLocks = await this.db.stockReservations
+          .where('stockLotId')
+          .equals(lot.id)
+          .filter((r) => r.status === 'ACTIVE')
+          .toArray();
+
+        const totalActiveReserved = activeLocks.reduce((sum, r) => sum + r.reservedGrams, 0);
+        if (totalActiveReserved > nextRemainingGrams + 1e-6) {
+          // Release newest locks first (or all locks when remainingGrams hits 0) until active locks fit remaining stock.
+          const sortedLocks = [...activeLocks].sort((a, b) =>
+            b.createdAt.localeCompare(a.createdAt),
+          );
+          let remainingReserved = totalActiveReserved;
+          const affectedMealIds = new Set<string>();
+          const affectedPlanIds = new Set<string>();
+
+          for (const lock of sortedLocks) {
+            if (nextRemainingGrams > 0 && remainingReserved <= nextRemainingGrams + 1e-6) {
+              break;
+            }
+            const releasedLock: StockReservation = {
+              ...lock,
+              status: 'RELEASED',
+              syncStatus: 'PENDING_UPLOAD',
+            };
+            await this.db.stockReservations.put(releasedLock);
+            await this.enqueueSync(
+              'stock_reservations',
+              releasedLock.id,
+              'UPSERT',
+              releasedLock,
+              `stock-adjust-release:${releasedLock.id}:${txKey}`,
+            );
+            remainingReserved = Math.max(0, remainingReserved - lock.reservedGrams);
+            releasedReservationCount += 1;
+            affectedPlanIds.add(lock.mealPlanId);
+            if (lock.plannedMealId) {
+              affectedMealIds.add(lock.plannedMealId);
+            }
+          }
+
+          for (const mealId of affectedMealIds) {
+            const existingMeal = await this.db.plannedMeals.get(mealId);
+            if (!existingMeal || existingMeal.plannedDate.slice(0, 10) < todayIso) {
+              continue;
+            }
+            const updatedMeal: PlannedMeal = {
+              ...existingMeal,
+              needsReview: true,
+              reviewReason: 'Zásoba byla ručně upravena nebo odebrána ze skladu.',
+            };
+            await this.db.plannedMeals.put(updatedMeal);
+            await this.enqueueSync('planned_meals', updatedMeal.id, 'UPSERT', updatedMeal);
+          }
+
+          for (const planId of affectedPlanIds) {
+            const existingPlan = await this.db.mealPlans.get(planId);
+            if (
+              !existingPlan ||
+              existingPlan.status === 'ARCHIVED' ||
+              existingPlan.endDate.slice(0, 10) < todayIso
+            ) {
+              continue;
+            }
+            const updatedPlan: MealPlan = {
+              ...existingPlan,
+              status: 'NEEDS_REVIEW',
+              reviewReason: 'Změna nebo odebrání zásoby uvolnilo rezervaci jídelníčku.',
+              version: existingPlan.version + 1,
+              updatedAt: ts,
+              syncStatus: 'PENDING_UPLOAD',
+            };
+            await this.db.mealPlans.put(updatedPlan);
+            await this.enqueueSync('meal_plans', updatedPlan.id, 'UPSERT', updatedPlan);
+            flaggedPlanSet.add(updatedPlan.id);
+          }
+        }
+      },
+    );
+
+    return {
+      lot: updatedLot,
+      transaction: recordedTx,
+      releasedReservationCount,
+      flaggedPlanIds: Array.from(flaggedPlanSet),
+      wasDuplicateReplay,
+    };
+  }
+
+  // We remove a full stock lot from active inventory by zeroing its remaining weight inside one atomic transaction,
+  // avoiding Postgres ON DELETE CASCADE on historical stock_transactions and CONSUMED reservations.
+  async removeStockLot(
+    actorUserId: string,
+    input: {
+      householdId: string;
+      stockLotId: string;
+      idempotencyKey?: string;
+    },
+  ): Promise<{
+    lot: StockLot;
+    transaction: StockTransaction;
+    releasedReservationCount: number;
+    flaggedPlanIds: string[];
+    wasDuplicateReplay: boolean;
+  }> {
+    await this.requireLegalConsent(actorUserId);
+    await this.requireHouseholdRole(input.householdId, actorUserId, ['OWNER', 'ADMIN', 'MEMBER']);
+
+    const lot = await this.db.stockLots.get(input.stockLotId);
+    if (!lot || lot.householdId !== input.householdId) {
+      throw new Error('Skladová šarže nebyla nalezena.');
+    }
+
+    return this.adjustStockLotGrams(actorUserId, {
+      householdId: input.householdId,
+      stockLotId: input.stockLotId,
+      deductGrams: lot.remainingGrams,
+      idempotencyKey: input.idempotencyKey ?? `remove:${lot.id}:${lot.version}`,
+    });
   }
 
   // We query household stock together with active reservation locks so planners see exact unreserved grams.

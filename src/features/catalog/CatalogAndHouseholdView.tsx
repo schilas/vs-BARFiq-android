@@ -5,6 +5,8 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Flag,
   Lock,
@@ -22,6 +24,8 @@ import { pruneHistoricalLocalCache } from '../../db/syncEngine';
 import {
   checkEligibility,
   evaluateCommunityRecipeSafety,
+  getCannotVerifyReason,
+  type CannotVerifyReasonCode,
 } from '../../domain/eligibilityEngine';
 import { uploadCompressedMediaToStorage } from '../../lib/supabaseClient';
 import type { CatalogItemType, HouseholdRole } from '../../types/domain';
@@ -63,6 +67,7 @@ export function CatalogAndHouseholdView() {
   const [editCompComplete, setEditCompComplete] = useState(true);
   const [mergingItemId, setMergingItemId] = useState<string | null>(null);
   const [mergeTargetId, setMergeTargetId] = useState('');
+  const [isCatalogExpanded, setIsCatalogExpanded] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   // Household sharing state
@@ -116,15 +121,27 @@ export function CatalogAndHouseholdView() {
     [ingredients, catalogItems, compVersions, recipeVersions],
   );
 
-  // We pre-compute safety badges once when catalog or allergies change so typing in forms stays instant.
+  // We pre-compute safety badges and plain-language unverifiable reasons once when catalog or allergies change.
   const catalogItemsWithVerdicts = useMemo(
     () =>
-      catalogItems.map((item) => ({
-        item,
-        verdict: checkEligibility('CATALOG_ITEM', item.id, restrictions, ctx),
-      })),
+      catalogItems.map((item) => {
+        const verdict = checkEligibility('CATALOG_ITEM', item.id, restrictions, ctx);
+        return {
+          item,
+          verdict,
+          cannotVerifyReason: getCannotVerifyReason(item.id, verdict, ctx),
+        };
+      }),
     [catalogItems, restrictions, ctx],
   );
+
+  const cannotVerifyReasonKeyMap: Record<CannotVerifyReasonCode, string> = {
+    MISSING_COMPOSITION_LINES: 'catalog.cannotVerifyReasonMissingLines',
+    GENERIC_DERIVATIVES: 'catalog.cannotVerifyReasonGenericDerivatives',
+    UNSPECIFIED_SPECIES: 'catalog.cannotVerifyReasonUnspecifiedSpecies',
+    UNMAPPED_INGREDIENT: 'catalog.cannotVerifyReasonUnmappedIngredient',
+    INCOMPLETE_RATIOS: 'catalog.cannotVerifyReasonIncompleteRatios',
+  };
 
   if (!currentUser || !activeHouseholdId) {
     return null;
@@ -165,6 +182,7 @@ export function CatalogAndHouseholdView() {
     setBrand('');
     setProductName('');
     setLabelPhotoDataUrl(null);
+    setIsCatalogExpanded(true);
     setFeedback(t('catalog.productSubmittedFeedback'));
   };
 
@@ -222,9 +240,37 @@ export function CatalogAndHouseholdView() {
       {/* Community Commercial Products + Submission Form */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <section className="aura-card p-5">
-          <h1 className="m-0 mb-3 text-2xl font-bold">{t('catalog.communityProductsTitle')}</h1>
-          <div className="space-y-3">
-            {catalogItemsWithVerdicts.map(({ item, verdict }) => (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="m-0 text-2xl font-bold">{t('catalog.communityProductsTitle')}</h1>
+            <button
+              type="button"
+              aria-expanded={isCatalogExpanded}
+              aria-controls="community-products-list"
+              onClick={() => setIsCatalogExpanded((prev) => !prev)}
+              className="aura-btn-secondary text-xs"
+            >
+              {isCatalogExpanded ? (
+                <ChevronUp size={15} aria-hidden="true" />
+              ) : (
+                <ChevronDown size={15} aria-hidden="true" />
+              )}
+              <span>
+                {isCatalogExpanded
+                  ? t('catalog.hideCommunityProductsCta', { count: catalogItemsWithVerdicts.length })
+                  : t('catalog.showCommunityProductsCta', { count: catalogItemsWithVerdicts.length })}
+              </span>
+            </button>
+          </div>
+
+          {!isCatalogExpanded && (
+            <p className="m-0 mt-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              {t('catalog.communityProductsCollapsedHint')}
+            </p>
+          )}
+
+          {isCatalogExpanded && (
+            <div id="community-products-list" className="mt-3 space-y-3">
+              {catalogItemsWithVerdicts.map(({ item, verdict, cannotVerifyReason }) => (
                 <div
                   key={item.id}
                   className="rounded-lg border p-3.5"
@@ -250,6 +296,14 @@ export function CatalogAndHouseholdView() {
                         </span>
                         <SafetyBadge status={verdict.status} />
                       </div>
+                      {cannotVerifyReason && (
+                        <p
+                          className="m-0 mt-1.5 text-xs"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          {t(cannotVerifyReasonKeyMap[cannotVerifyReason])}
+                        </p>
+                      )}
                     </div>
 
                     {item.labelPhotoDataUrl && (
@@ -457,7 +511,8 @@ export function CatalogAndHouseholdView() {
                   )}
                 </div>
               ))}
-          </div>
+            </div>
+          )}
         </section>
 
         {/* Submit Community Product Form */}

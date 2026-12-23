@@ -2994,13 +2994,13 @@ select id, 1, false, '[{"id":"cat-imp-konzerva-losos-100-l1","ingredientId":"ing
 on conflict (catalog_item_id, version_number) do update set is_composition_complete = excluded.is_composition_complete, lines_json = excluded.lines_json, nutrients_per_100g_json = excluded.nutrients_per_100g_json, functional_tags = excluded.functional_tags;
 with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)
-  values ('cat-imp-konzerva-zverina-100', 'Papa Don / RAK-Brno', 'Konzerva Zvěřina 100% maso', 'Canned 100% Venison Chunks', '100 % kousky zvěřiny v konzervě (přesný podíl svaloviny/šlach neuveden).', '100% venison meat chunks in can.', 'CANNED', 'VERIFIED', true, array['VENISON']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
+  values ('cat-imp-konzerva-zverina-100', 'Papa Don / RAK-Brno', 'Konzerva Zvěřina 100% maso', 'Canned 100% Venison Chunks', '100 % kousky zvěřiny v konzervě.', '100% venison meat chunks in can.', 'CANNED', 'VERIFIED', false, array['VENISON']::text[], 'seznam_barf_potravin_pro_import_do_barfiq.md', 3, null)
   on conflict (slug) where slug is not null do update set
     brand = excluded.brand, name_cs = excluded.name_cs, name_en = excluded.name_en, description_cs = excluded.description_cs, description_en = excluded.description_en, item_type = excluded.item_type, verification_status = excluded.verification_status, confirmation_count = greatest(public.catalog_items.confirmation_count, excluded.confirmation_count), is_unverifiable = excluded.is_unverifiable, allergen_groups = excluded.allergen_groups, source_ref = excluded.source_ref, updated_at = now()
   returning id
 )
 insert into public.product_composition_versions (catalog_item_id, version_number, is_composition_complete, lines_json, nutrients_per_100g_json, functional_tags, created_by_user_id)
-select id, 1, false, '[{"id":"cat-imp-konzerva-zverina-100-l1","ingredientId":"ing-venison-muscle","rawLabelText":"Zvěřina 100 %","percentage":100,"hasGenericDeclaration":false}]'::jsonb, '{}'::jsonb, '{}'::text[], null from upserted
+select id, 1, true, '[{"id":"cat-imp-konzerva-zverina-100-l1","ingredientId":"ing-venison-muscle","rawLabelText":"Zvěřina 100 %","percentage":100,"hasGenericDeclaration":false}]'::jsonb, '{}'::jsonb, '{}'::text[], null from upserted
 on conflict (catalog_item_id, version_number) do update set is_composition_complete = excluded.is_composition_complete, lines_json = excluded.lines_json, nutrients_per_100g_json = excluded.nutrients_per_100g_json, functional_tags = excluded.functional_tags;
 with upserted as (
   insert into public.catalog_items (slug, brand, name_cs, name_en, description_cs, description_en, item_type, verification_status, is_unverifiable, allergen_groups, source_ref, confirmation_count, created_by_user_id)

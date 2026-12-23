@@ -67,6 +67,12 @@ describe('P2 & P3 UI remediation features', () => {
 
     // P3b: Community Catalog composition v+1 and duplicate merge controls (admin profile).
     await user.click(within(desktopNav).getByRole('button', { name: 'Katalog a účet' }));
+    const expandCatalogBtn = await screen.findByRole(
+      'button',
+      { name: /Zobrazit komunitní produkty/i },
+      { timeout: 10000 },
+    );
+    await user.click(expandCatalogBtn);
     const vPlusButtons = await screen.findAllByRole(
       'button',
       { name: /Nová verze složení \(v\+1\)/i },
